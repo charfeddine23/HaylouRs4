@@ -44,6 +44,13 @@ data class PacketFrameLog(
     val hexPreview: String
 )
 
+data class ParsedQrWatch(
+    val macAddress: String?,
+    val displayName: String,
+    val hintToken: String?,
+    val rawPayload: String
+)
+
 /**
  * Production-hardened Android Bluetooth Low Energy scanner + BluetoothGatt client for Haylou RS4 Plus (LS11).
  *
@@ -96,6 +103,9 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
     private val _lastErrorMessage = MutableStateFlow<String?>(null)
     val lastErrorMessage: StateFlow<String?> = _lastErrorMessage
 
+    private val _lastQrSummary = MutableStateFlow<String?>(null)
+    val lastQrSummary: StateFlow<String?> = _lastQrSummary
+
     private val _logs = MutableStateFlow<List<PacketFrameLog>>(emptyList())
     val logs: StateFlow<List<PacketFrameLog>> = _logs
 
@@ -104,6 +114,168 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
     val notifyUuid: UUID get() = UUID.fromString(profile.notifyCharUuid)
 
     fun isBluetoothEnabled(): Boolean = adapter?.isEnabled == true
+
+    private fun normalizeMac(candidate: String): String? {
+        val cleaned = candidate.trim().replace("-", ":").uppercase()
+        val withColons = if (cleaned.length == 12 && cleaned.all { it in "0123456789ABCDEF" }) {
+            cleaned.chunked(2).joinToString(":")
+        } else {
+            cleaned
+        }
+        return withColons.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
+    }
+
+    /**
+     * Parses Haylou RS4 Plus (LS11) and generic smartwatch pairing QR codes.
+     * Supports raw MACs, URL query parameters (?mac= / ?addr= / ?bt= / ?m= / ?did=), JSON, or bare 12-hex IDs.
+     */
+    fun parseQrWatchPayload(raw: String): ParsedQrWatch {
+        val trimmed = raw.trim()
+        val normalizedText = trimmed
+            .replace("%3A", ":", ignoreCase = true)
+            .replace("%2D", "-", ignoreCase = true)
+
+        val colonOrDash = Regex("([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
+            .find(normalizedText)?.value?.let(::normalizeMac)
+
+        val queryMac = Regex(
+            "(?:mac|addr|address|bt|baddr|m)=([0-9A-Fa-f]{12})(?:[^0-9A-Fa-f]|$)",
+            RegexOption.IGNORE_CASE
+        ).find(normalizedText)?.groupValues?.getOrNull(1)?.let(::normalizeMac)
+
+        val jsonMac = Regex("\"mac\"\\s*:\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+            .find(normalizedText)?.groupValues?.getOrNull(1)?.let(::normalizeMac)
+
+        val bareHex = Regex("\\b([0-9A-Fa-f]{12})\\b")
+            .find(normalizedText)?.groupValues?.getOrNull(1)?.let(::normalizeMac)
+
+        val mac = colonOrDash ?: jsonMac ?: queryMac ?: bareHex
+
+        val nameMatch = Regex(
+            "(?:name|model|dev|device)=([^&\\s]+)",
+            RegexOption.IGNORE_CASE
+        ).find(normalizedText)?.groupValues?.getOrNull(1)
+            ?.replace("+", " ")
+            ?.replace("%20", " ")
+
+        val jsonName = Regex("\"(?:name|model)\"\\s*:\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+            .find(normalizedText)?.groupValues?.getOrNull(1)
+
+        val displayName = when {
+            !nameMatch.isNullOrBlank() -> nameMatch
+            !jsonName.isNullOrBlank() -> jsonName
+            normalizedText.contains("LS11", ignoreCase = true) -> "Haylou RS4 Plus (LS11)"
+            normalizedText.contains("RS4", ignoreCase = true) -> "Haylou RS4 Plus"
+            normalizedText.contains("Haylou", ignoreCase = true) -> "Haylou Watch"
+            else -> "Haylou RS4 Plus (QR)"
+        }
+
+        val hint = Regex("(?:sn|did|id|code)=([A-Za-z0-9_-]{3,})", RegexOption.IGNORE_CASE)
+            .find(normalizedText)?.groupValues?.getOrNull(1)
+            ?: mac?.takeLast(5)
+
+        return ParsedQrWatch(
+            macAddress = mac,
+            displayName = displayName,
+            hintToken = hint,
+            rawPayload = trimmed
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    fun connectByMac(mac: String, displayName: String? = null, initiateBond: Boolean = false): Boolean {
+        val currentAdapter = adapter
+        if (currentAdapter == null || !currentAdapter.isEnabled) {
+            _state.value = TransferState.ERROR
+            _lastErrorMessage.value = "Bluetooth is OFF — turn it ON before connecting via QR."
+            log("SYS", "QR", 0, "Bluetooth OFF — cannot connect to $mac")
+            return false
+        }
+        val normalized = normalizeMac(mac)
+        if (normalized == null) {
+            _lastQrSummary.value = "Invalid MAC format: $mac"
+            log("SYS", "QR", 0, "Invalid MAC address: $mac")
+            return false
+        }
+        return try {
+            val remote = currentAdapter.getRemoteDevice(normalized)
+            val resolvedName = try {
+                remote.name?.takeIf { it.isNotBlank() } ?: displayName ?: "Haylou RS4 Plus"
+            } catch (_: SecurityException) {
+                displayName ?: "Haylou RS4 Plus"
+            }
+            val bonded = try {
+                remote.bondState == BluetoothDevice.BOND_BONDED
+            } catch (_: SecurityException) {
+                false
+            }
+            val entry = DiscoveredDevice(
+                name = resolvedName,
+                address = normalized,
+                rssi = -40,
+                isHaylouMatch = true,
+                isBonded = bonded,
+                device = remote
+            )
+            upsertDevice(entry)
+            _lastQrSummary.value = "QR paired target: $resolvedName ($normalized)"
+            log("SYS", "QR", 0, "Linking directly via QR MAC $normalized")
+            if (initiateBond && !bonded) {
+                try {
+                    remote.createBond()
+                    log("SYS", "BOND", 0, "Requested Android pairing/bond for $normalized")
+                } catch (_: Exception) {
+                    // Proceed to GATT connection anyway
+                }
+            }
+            connect(entry)
+            true
+        } catch (e: Exception) {
+            _state.value = TransferState.ERROR
+            _lastErrorMessage.value = "QR connect failed: ${e.message}"
+            log("SYS", "QR_ERR", 0, "Failed to link $normalized: ${e.message}")
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun connectFromQr(rawPayload: String): Boolean {
+        val parsed = parseQrWatchPayload(rawPayload)
+        if (parsed.rawPayload.isBlank()) {
+            _lastQrSummary.value = "Empty QR code payload."
+            return false
+        }
+        log("SYS", "QR", 0, "Decoded QR: ${parsed.rawPayload.take(96)}")
+        val mac = parsed.macAddress
+        return if (mac != null) {
+            connectByMac(mac, parsed.displayName, initiateBond = true)
+        } else {
+            val hint = parsed.hintToken ?: parsed.rawPayload.take(18)
+            _lastQrSummary.value = "No MAC found in QR ($hint). Scanning nearby Haylou watches…"
+            log("SYS", "QR", 0, "No MAC in QR text — starting BLE scan to match '$hint'")
+            startScan()
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun requestBond() {
+        runOnMain {
+            val dev = activeGatt?.device ?: targetDevice?.device
+            if (dev == null) {
+                log("SYS", "BOND", 0, "Select or scan a watch first to pair.")
+                return@runOnMain
+            }
+            try {
+                val ok = dev.createBond()
+                log("SYS", "BOND", 0, "createBond() called for ${dev.address} -> $ok")
+            } catch (e: SecurityException) {
+                log("SYS", "PERM", 0, "Missing permission to pair watch: ${e.message}")
+            } catch (e: Exception) {
+                log("SYS", "BOND", 0, "Pairing failed: ${e.message}")
+            }
+        }
+    }
 
     private fun runOnMain(action: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post(action)

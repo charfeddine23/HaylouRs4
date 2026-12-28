@@ -117,4 +117,7 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
+
+    // Offline QR code scanner for pairing Haylou RS4 Plus watches
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bluetooth, Download, Play, Save, ShieldAlert, Square, Trash2, Zap } from 'lucide-react';
+import { Bluetooth, Download, Play, QrCode, Save, ShieldAlert, Square, Trash2, Zap } from 'lucide-react';
 import type {
   BleState,
   DeviceProfileEntity,
@@ -36,6 +36,28 @@ const STATE_ORDER: BleState[] = [
   'COMPLETE',
 ];
 
+function parseQrMac(raw: string): { mac: string | null; label: string } {
+  const cleaned = raw.trim().replace(/%3A/gi, ':').replace(/%2D/gi, '-');
+  const colonMatch = cleaned.match(/([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}/);
+  const queryMatch = cleaned.match(/(?:mac|addr|address|bt|baddr|m)=([0-9A-Fa-f]{12})(?:[^0-9A-Fa-f]|$)/i);
+  const bareMatch = cleaned.match(/\b([0-9A-Fa-f]{12})\b/);
+  let mac: string | null = null;
+  if (colonMatch) {
+    mac = colonMatch[0].replace(/-/g, ':').toUpperCase();
+  } else {
+    const raw12 = queryMatch?.[1] ?? bareMatch?.[1];
+    if (raw12) {
+      mac = raw12.toUpperCase().match(/.{2}/g)?.join(':') ?? null;
+    }
+  }
+  const label = /ls11/i.test(cleaned)
+    ? 'Haylou RS4 Plus (LS11)'
+    : /rs4/i.test(cleaned)
+    ? 'Haylou RS4 Plus'
+    : 'Haylou Watch (QR)';
+  return { mac, label };
+}
+
 function nowStamp(): string {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(
@@ -64,6 +86,8 @@ export function BleView({
   const [retries, setRetries] = useState(0);
   const [logs, setLogs] = useState<PacketLogEntry[]>([]);
   const [profileSaved, setProfileSaved] = useState(false);
+  const [qrInput, setQrInput] = useState('');
+  const [qrStatus, setQrStatus] = useState<string | null>(null);
 
   const timerRef = useRef<number | null>(null);
   const injectNackRef = useRef(false);
@@ -195,6 +219,58 @@ export function BleView({
         });
       }, 360);
     }, 340);
+  };
+
+  const handleQrLink = (raw = qrInput) => {
+    if (!raw.trim()) return;
+    const parsed = parseQrMac(raw);
+    pushLog({
+      direction: 'SYS',
+      frameType: 'INFO',
+      seq: 0,
+      length: raw.length,
+      crc16: '----',
+      hexPreview: '',
+      note: parsed.mac
+        ? `QR decoded MAC ${parsed.mac} (${parsed.label})`
+        : `QR decoded text (no MAC found): ${raw.trim().slice(0, 48)}`,
+    });
+    if (parsed.mac) {
+      setQrStatus(`${parsed.label} · ${parsed.mac}`);
+      setDraft((d) => ({ ...d, deviceFilter: parsed.label }));
+      handleConnect();
+    } else {
+      setQrStatus('No MAC detected in QR text — switch to Android APK to scan & match via BLE.');
+    }
+  };
+
+  const handleQrCamera = async () => {
+    type BarcodeDetectorCtor = new (opts: { formats: string[] }) => {
+      detect: (source: ImageBitmap) => Promise<{ rawValue: string }[]>;
+    };
+    const ctor = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
+    if (!ctor || !navigator.mediaDevices?.getUserMedia) {
+      setQrStatus('Live camera QR scan requires the Android APK (or paste QR/MAC below).');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      await video.play();
+      const detector = new ctor({ formats: ['qr_code'] });
+      const bitmap = await createImageBitmap(video);
+      const results = await detector.detect(bitmap);
+      stream.getTracks().forEach((tr) => tr.stop());
+      if (results[0]?.rawValue) {
+        setQrInput(results[0].rawValue);
+        handleQrLink(results[0].rawValue);
+      } else {
+        setQrStatus('No QR code detected in frame. Try again or paste the QR text.');
+      }
+    } catch {
+      setQrStatus('Camera unavailable — paste QR text or install the Android APK.');
+    }
   };
 
   const handleDisconnect = () => {
@@ -429,6 +505,42 @@ export function BleView({
             <span className="sp-caption font-mono-data text-[var(--ink-muted)]">
               MTU {negotiatedMtu ?? '—'}
             </span>
+          </div>
+
+          <div className="flex flex-col gap-2.5 p-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="sp-caption font-semibold text-[var(--ink-primary)] flex items-center gap-1.5">
+                <QrCode className="w-4 h-4 text-[var(--accent)]" />
+                {t.qrTitle}
+              </span>
+              <button
+                type="button"
+                onClick={handleQrCamera}
+                className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                {t.qrScanBtn}
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={qrInput}
+                onChange={(e) => setQrInput(e.target.value)}
+                placeholder={t.qrPlaceholder}
+                className="flex-1 h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-mono-data text-[var(--ink-primary)]"
+              />
+              <button
+                type="button"
+                onClick={() => handleQrLink()}
+                className="h-9 px-3.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-semibold"
+              >
+                {t.qrLinkBtn}
+              </button>
+            </div>
+            {qrStatus && (
+              <p className="text-[11px] font-mono-data text-emerald-400 break-all">{qrStatus}</p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">

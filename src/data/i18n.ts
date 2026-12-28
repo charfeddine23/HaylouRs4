@@ -63,6 +63,10 @@ export interface TranslationStrings {
   dryRunMode: string;
   liveBleMode: string;
   scanConnect: string;
+  qrTitle: string;
+  qrScanBtn: string;
+  qrPlaceholder: string;
+  qrLinkBtn: string;
   disconnect: string;
   startTransfer: string;
   injectNack: string;
@@ -150,6 +154,10 @@ const EN: TranslationStrings = {
   dryRunMode: 'Dry-Run Inspector',
   liveBleMode: 'Web Bluetooth',
   scanConnect: 'Scan & Connect',
+  qrTitle: 'Pair via Watch QR Code',
+  qrScanBtn: 'Scan QR',
+  qrPlaceholder: 'Paste QR text or MAC (AA:BB:CC:DD:EE:FF)',
+  qrLinkBtn: 'Link',
   disconnect: 'Disconnect',
   startTransfer: 'Start Transfer',
   injectNack: 'Simulate Retry',
@@ -243,6 +251,10 @@ const FR: TranslationStrings = {
   dryRunMode: 'Simulation (Dry-Run)',
   liveBleMode: 'Web Bluetooth',
   scanConnect: 'Scanner & Connecter',
+  qrTitle: 'Associer par QR Code',
+  qrScanBtn: 'Scanner QR',
+  qrPlaceholder: 'Coller le texte QR ou MAC (AA:BB:CC:DD:EE:FF)',
+  qrLinkBtn: 'Associer',
   disconnect: 'Déconnecter',
   startTransfer: 'Démarrer l’envoi',
   injectNack: 'Simuler erreur',
@@ -336,6 +348,10 @@ const AR: TranslationStrings = {
   dryRunMode: 'وضع المحاكاة Dry-Run',
   liveBleMode: 'Web Bluetooth',
   scanConnect: 'بحث واتصال',
+  qrTitle: 'الربط برمز QR الخاص بالساعة',
+  qrScanBtn: 'مسح QR',
+  qrPlaceholder: 'الصق نص QR أو MAC مثل AA:BB:CC:DD:EE:FF',
+  qrLinkBtn: 'ربط',
   disconnect: 'قطع الاتصال',
   startTransfer: 'بدء الإرسال',
   injectNack: 'محاكاة إعادة محاولة',

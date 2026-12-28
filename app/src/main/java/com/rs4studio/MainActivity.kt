@@ -45,8 +45,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -915,10 +918,12 @@ private fun BleConsoleScreen(
     val negotiatedMtu by uploader.negotiatedMtu.collectAsState()
     val lastErrorCode by uploader.lastErrorCode.collectAsState()
     val lastErrorMessage by uploader.lastErrorMessage.collectAsState()
+    val lastQrSummary by uploader.lastQrSummary.collectAsState()
     val logs by uploader.logs.collectAsState()
 
     var haylouOnly by remember { mutableStateOf(false) }
     var serviceUuid by remember { mutableStateOf(uploader.profile.serviceUuid) }
+    var manualQrInput by remember { mutableStateOf("") }
     var permissionNotice by remember { mutableStateOf<String?>(null) }
 
     val requiredPermissions = remember {
@@ -936,6 +941,46 @@ private fun BleConsoleScreen(
         if (hasAll) uploader.loadKnownDevices()
     }
 
+    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val content = result.contents
+        if (!content.isNullOrBlank()) {
+            manualQrInput = content
+            val missingBle = requiredPermissions.any {
+                ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+            }
+            if (missingBle) {
+                permissionNotice = "QR read! Grant Bluetooth permission then tap Link."
+            } else if (!uploader.isBluetoothEnabled()) {
+                permissionNotice = "QR read! Turn Bluetooth ON then tap Link."
+                try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Exception) {}
+            } else {
+                permissionNotice = null
+                uploader.connectFromQr(content)
+            }
+        }
+    }
+
+    val launchQrCamera = {
+        val options = ScanOptions().apply {
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt("Scan the QR code on your Haylou RS4 Plus")
+            setBeepEnabled(false)
+            setOrientationLocked(false)
+        }
+        qrLauncher.launch(options)
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            permissionNotice = null
+            launchQrCamera()
+        } else {
+            permissionNotice = "Camera permission is required to scan the watch QR code."
+        }
+    }
+
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -949,6 +994,18 @@ private fun BleConsoleScreen(
             }
         } else {
             permissionNotice = "Bluetooth permission is required to find your watch."
+        }
+    }
+
+    val startQrPairing = {
+        val hasCamera = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasCamera) {
+            launchQrCamera()
+        } else {
+            cameraPermLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -984,6 +1041,79 @@ private fun BleConsoleScreen(
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground
         )
+
+        // Haylou Fun QR Code Pairing Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(glass, darkMode)
+                .padding(spec.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = s.qrSectionTitle,
+                fontSize = spec.sectionSp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Button(
+                onClick = startQrPairing,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF2D7BFF),
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(s.scanQr, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = manualQrInput,
+                    onValueChange = { manualQrInput = it },
+                    placeholder = { Text(s.qrPlaceholder, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        val missingBle = requiredPermissions.any {
+                            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+                        }
+                        if (missingBle) {
+                            permLauncher.launch(requiredPermissions)
+                        } else if (!uploader.isBluetoothEnabled()) {
+                            permissionNotice = "Bluetooth is OFF — turn it ON then tap Link."
+                            try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Exception) {}
+                        } else if (manualQrInput.isNotBlank()) {
+                            permissionNotice = null
+                            uploader.connectFromQr(manualQrInput)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF16C98D),
+                        contentColor = Color(0xFF05070B)
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(s.connectMac, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+            if (lastQrSummary != null) {
+                Text(
+                    text = lastQrSummary!!,
+                    fontSize = spec.captionSp,
+                    fontFamily = FontFamily.Monospace,
+                    color = Color(0xFF16C98D)
+                )
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -1072,13 +1202,18 @@ private fun BleConsoleScreen(
                     OutlinedButton(
                         onClick = { uploader.discoverServicesNow() },
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) { Text("Refresh GATT", fontSize = 11.sp, maxLines = 1) }
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) { Text("Refresh GATT", fontSize = 10.sp, maxLines = 1) }
                     OutlinedButton(
                         onClick = { uploader.requestMtuSafe() },
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) { Text("Negotiate MTU", fontSize = 11.sp, maxLines = 1) }
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) { Text("MTU", fontSize = 10.sp, maxLines = 1) }
+                    OutlinedButton(
+                        onClick = { uploader.requestBond() },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) { Text(s.pairWatch, fontSize = 10.sp, maxLines = 1) }
                 }
             }
 
