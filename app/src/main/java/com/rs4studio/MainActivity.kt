@@ -1,9 +1,19 @@
 package com.rs4studio
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.Canvas
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,35 +24,37 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothConnected
+import androidx.compose.material.icons.filled.BluetoothSearching
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -50,22 +62,22 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -73,36 +85,77 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.rs4studio.binary.BinaryExporter
+import com.rs4studio.binary.ByteOrderMode
 import com.rs4studio.ble.BleUploader
+import com.rs4studio.data.ExportRecordEntity
 import com.rs4studio.data.FaceCategory
+import com.rs4studio.data.Rs4StudioDatabase
+import com.rs4studio.data.SavedFaceEntity
 import com.rs4studio.data.WatchFaceCatalog
 import com.rs4studio.data.WatchFaceTemplate
+import com.rs4studio.ui.StudioStrings
+import com.rs4studio.ui.WatchFaceArtwork
+import com.rs4studio.ui.stringsFor
 import com.rs4studio.ui.theme.AuroraBackdrop
 import com.rs4studio.ui.theme.FixedLtrChrome
 import com.rs4studio.ui.theme.LocalAdaptiveSpec
 import com.rs4studio.ui.theme.Rs4StudioTheme
 import com.rs4studio.ui.theme.liquidGlass
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
-enum class StudioTab(val label: String) {
-    GALLERY("Gallery"),
-    EDITOR("Editor"),
-    PATCHER("Patcher"),
-    BLE("BLE"),
-    SETTINGS("Settings")
-}
+enum class StudioTab { GALLERY, EDITOR, PATCHER, BLE, SETTINGS }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            Rs4StudioApp()
-        }
+        setContent { Rs4StudioApp() }
     }
+}
+
+private fun composeWatchFaceBitmap(
+    face: WatchFaceTemplate,
+    accent: Color,
+    hour24: Int,
+    minute: Int,
+    dateLabel: String,
+    battery: Int,
+    hr: Int
+): Bitmap {
+    val bmp = Bitmap.createBitmap(BinaryExporter.WATCH_WIDTH, BinaryExporter.WATCH_HEIGHT, Bitmap.Config.ARGB_8888)
+    val c = AndroidCanvas(bmp)
+    c.drawColor(AndroidColor.BLACK)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accent.toArgb()
+        textAlign = Paint.Align.CENTER
+        textSize = 24f
+    }
+    c.drawText(dateLabel, BinaryExporter.WATCH_WIDTH / 2f, 110f, paint)
+    paint.color = AndroidColor.WHITE
+    paint.textSize = 96f
+    paint.isFakeBoldText = true
+    val timeText = "%02d:%02d".format(hour24, minute)
+    c.drawText(timeText, BinaryExporter.WATCH_WIDTH / 2f, 240f, paint)
+    paint.color = accent.toArgb()
+    paint.textSize = 26f
+    paint.isFakeBoldText = false
+    c.drawText("$battery%   $hr BPM   ${face.name}", BinaryExporter.WATCH_WIDTH / 2f, 340f, paint)
+    return bmp
 }
 
 @Composable
 private fun Rs4StudioApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dao = remember { Rs4StudioDatabase.get(context).studioDao() }
+    val savedFaces by dao.observeSavedFaces().collectAsState(initial = emptyList())
+    val exportHistory by dao.observeExports().collectAsState(initial = emptyList())
+
     var darkMode by remember { mutableStateOf(true) }
     var liquidGlassEnabled by remember { mutableStateOf(true) }
     var appLanguage by remember { mutableStateOf("en") } // en / fr / ar
@@ -113,8 +166,38 @@ private fun Rs4StudioApp() {
     var stepsCount by remember { mutableFloatStateOf(7842f) }
     var heartRate by remember { mutableFloatStateOf(68f) }
     var fontWeightStep by remember { mutableIntStateOf(600) }
-    val uploader = remember { BleUploader(WatchFaceCatalog.defaultProfile) }
+    var is24Hour by remember { mutableStateOf(true) }
+    var aodMode by remember { mutableStateOf(false) }
+
+    // Live device clock ticking every second
+    var hour24 by remember { mutableIntStateOf(10) }
+    var minute by remember { mutableIntStateOf(9) }
+    var second by remember { mutableIntStateOf(30) }
+    var dateLabel by remember { mutableStateOf("MON · 28") }
+
+    LaunchedEffect(Unit) {
+        val fmt = SimpleDateFormat("EEE · dd", Locale.ENGLISH)
+        while (true) {
+            val cal = Calendar.getInstance()
+            hour24 = cal.get(Calendar.HOUR_OF_DAY)
+            minute = cal.get(Calendar.MINUTE)
+            second = cal.get(Calendar.SECOND)
+            dateLabel = fmt.format(cal.time).uppercase()
+            delay(1000L)
+        }
+    }
+
+    val uploader = remember { BleUploader(context.applicationContext, WatchFaceCatalog.defaultProfile) }
+    DisposableEffect(Unit) { onDispose { uploader.stopScan() } }
+
+    val s = stringsFor(appLanguage)
     val contentDir = if (appLanguage == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr
+    val activeWeight = when {
+        fontWeightStep >= 700 -> FontWeight.Bold
+        fontWeightStep >= 600 -> FontWeight.SemiBold
+        fontWeightStep >= 500 -> FontWeight.Medium
+        else -> FontWeight.Normal
+    }
 
     Rs4StudioTheme(darkMode = darkMode) {
         val spec = LocalAdaptiveSpec.current
@@ -122,7 +205,7 @@ private fun Rs4StudioApp() {
             Scaffold(
                 containerColor = Color.Transparent,
                 topBar = {
-                    // Fixed LTR Top Navigation Bar regardless of language
+                    // Fixed LTR top navigation bar regardless of language
                     FixedLtrChrome {
                         Row(
                             modifier = Modifier
@@ -150,23 +233,23 @@ private fun Rs4StudioApp() {
                     }
                 },
                 bottomBar = {
-                    // Fixed LTR Bottom Navigation Bar regardless of language
+                    // Fixed LTR bottom navigation bar regardless of language
                     FixedLtrChrome {
                         NavigationBar(
                             containerColor = if (darkMode) Color(0xCC0A0E16) else Color(0xDDFFFFFF)
                         ) {
                             val items = listOf(
-                                StudioTab.GALLERY to Icons.Default.GridView,
-                                StudioTab.EDITOR to Icons.Default.Tune,
-                                StudioTab.PATCHER to Icons.Default.Memory,
-                                StudioTab.BLE to Icons.Default.Bluetooth
+                                Triple(StudioTab.GALLERY, Icons.Default.GridView, s.navGallery),
+                                Triple(StudioTab.EDITOR, Icons.Default.Tune, s.navEditor),
+                                Triple(StudioTab.PATCHER, Icons.Default.Memory, s.navPatcher),
+                                Triple(StudioTab.BLE, Icons.Default.Bluetooth, s.navBle)
                             )
-                            items.forEach { (tab, icon) ->
+                            items.forEach { (tab, icon, label) ->
                                 NavigationBarItem(
                                     selected = activeTab == tab,
                                     onClick = { activeTab = tab },
-                                    icon = { Icon(icon, contentDescription = tab.label) },
-                                    label = { Text(tab.label, maxLines = 1) }
+                                    icon = { Icon(icon, contentDescription = label) },
+                                    label = { Text(label, maxLines = 1) }
                                 )
                             }
                         }
@@ -181,9 +264,15 @@ private fun Rs4StudioApp() {
                     ) {
                         when (activeTab) {
                             StudioTab.GALLERY -> GalleryScreen(
+                                s = s,
                                 darkMode = darkMode,
                                 glass = liquidGlassEnabled,
                                 language = appLanguage,
+                                hour24 = hour24,
+                                minute = minute,
+                                second = second,
+                                dateLabel = dateLabel,
+                                savedFaces = savedFaces,
                                 onSelect = {
                                     selectedFace = it
                                     accentColor = it.accent
@@ -191,12 +280,20 @@ private fun Rs4StudioApp() {
                                 }
                             )
                             StudioTab.EDITOR -> EditorScreen(
+                                s = s,
                                 face = selectedFace,
                                 accent = accentColor,
+                                hour24 = hour24,
+                                minute = minute,
+                                second = second,
+                                dateLabel = dateLabel,
                                 battery = batteryPct.toInt(),
                                 steps = stepsCount.toInt(),
                                 heartRate = heartRate.toInt(),
                                 fontWeightStep = fontWeightStep,
+                                activeWeight = activeWeight,
+                                is24Hour = is24Hour,
+                                aodMode = aodMode,
                                 darkMode = darkMode,
                                 glass = liquidGlassEnabled,
                                 onAccentChange = { accentColor = it },
@@ -204,22 +301,57 @@ private fun Rs4StudioApp() {
                                 onStepsChange = { stepsCount = it },
                                 onHrChange = { heartRate = it },
                                 onWeightChange = { fontWeightStep = it },
+                                onToggle24h = { is24Hour = !is24Hour },
+                                onToggleAod = { aodMode = !aodMode },
+                                onSave = {
+                                    scope.launch {
+                                        dao.upsertFace(
+                                            SavedFaceEntity(
+                                                id = "saved-${selectedFace.id}-${System.currentTimeMillis()}",
+                                                templateId = selectedFace.id,
+                                                name = selectedFace.name,
+                                                category = selectedFace.category.key,
+                                                accentHex = "#%06X".format(accentColor.toArgb() and 0xFFFFFF),
+                                                fontWeight = fontWeightStep,
+                                                is24Hour = is24Hour,
+                                                updatedAt = System.currentTimeMillis()
+                                            )
+                                        )
+                                    }
+                                },
                                 onExport = { activeTab = StudioTab.PATCHER }
                             )
                             StudioTab.PATCHER -> PatcherScreen(
+                                s = s,
                                 face = selectedFace,
+                                accent = accentColor,
+                                hour24 = hour24,
+                                minute = minute,
+                                second = second,
+                                dateLabel = dateLabel,
+                                battery = batteryPct.toInt(),
+                                steps = stepsCount.toInt(),
+                                heartRate = heartRate.toInt(),
+                                exportHistory = exportHistory,
                                 darkMode = darkMode,
-                                glass = liquidGlassEnabled
+                                glass = liquidGlassEnabled,
+                                onRecordExport = { rec ->
+                                    scope.launch { dao.insertExport(rec) }
+                                }
                             )
                             StudioTab.BLE -> BleConsoleScreen(
+                                s = s,
                                 uploader = uploader,
                                 darkMode = darkMode,
                                 glass = liquidGlassEnabled
                             )
                             StudioTab.SETTINGS -> SettingsScreen(
+                                s = s,
                                 language = appLanguage,
                                 darkMode = darkMode,
                                 glass = liquidGlassEnabled,
+                                savedCount = savedFaces.size,
+                                exportCount = exportHistory.size,
                                 onLanguageChange = { appLanguage = it },
                                 onDarkModeChange = { darkMode = it },
                                 onGlassChange = { liquidGlassEnabled = it }
@@ -233,73 +365,16 @@ private fun Rs4StudioApp() {
 }
 
 @Composable
-private fun WatchFacePreview(
-    face: WatchFaceTemplate,
-    accent: Color,
-    battery: Int,
-    steps: Int,
-    hr: Int,
-    modifier: Modifier = Modifier
-) {
-    val bgBrush = when (face.category) {
-        FaceCategory.ARTISTIC_ABSTRACT -> Brush.linearGradient(listOf(face.accent.copy(alpha = 0.42f), Color.Black, face.secondary.copy(alpha = 0.36f)))
-        FaceCategory.LIQUID_GLASS -> Brush.verticalGradient(listOf(face.accent.copy(alpha = 0.25f), Color(0xFF020408)))
-        else -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
-    }
-
-    Box(
-        modifier = modifier
-            .aspectRatio(368f / 448f)
-            .clip(RoundedCornerShape(24.dp))
-            .background(bgBrush)
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            if (face.category == FaceCategory.SPORT_RINGS || face.variant % 3 == 2) {
-                drawArc(
-                    color = accent.copy(alpha = 0.22f),
-                    startAngle = 135f,
-                    sweepAngle = 270f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.12f, h * 0.16f),
-                    size = Size(w * 0.76f, w * 0.76f),
-                    style = Stroke(width = w * 0.045f, cap = StrokeCap.Round)
-                )
-                drawArc(
-                    color = accent,
-                    startAngle = 135f,
-                    sweepAngle = 270f * (battery / 100f),
-                    useCenter = false,
-                    topLeft = Offset(w * 0.12f, h * 0.16f),
-                    size = Size(w * 0.76f, w * 0.76f),
-                    style = Stroke(width = w * 0.045f, cap = StrokeCap.Round)
-                )
-            }
-        }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text("MON · 28", color = accent, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-            Spacer(Modifier.height(4.dp))
-            Text("10:09", color = Color(0xFFF8FAFC), fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Text("$battery% · $hr bpm", color = Color(0xFF94A3B8), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-            if (steps > 0) {
-                Text("$steps stp", color = Color(0xFF64748B), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-            }
-        }
-    }
-}
-
-@Composable
 private fun GalleryScreen(
+    s: StudioStrings,
     darkMode: Boolean,
     glass: Boolean,
     language: String,
+    hour24: Int,
+    minute: Int,
+    second: Int,
+    dateLabel: String,
+    savedFaces: List<SavedFaceEntity>,
     onSelect: (WatchFaceTemplate) -> Unit
 ) {
     val spec = LocalAdaptiveSpec.current
@@ -314,23 +389,32 @@ private fun GalleryScreen(
             .padding(horizontal = spec.pagePadding, vertical = 12.dp)
     ) {
         Text(
-            text = "Haylou RS4 Plus · 368×448 · ${filtered.size} faces",
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+            text = s.gallerySubtitle,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.78f),
             fontSize = spec.captionSp
         )
+        if (savedFaces.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "${s.savedFaces}: ${savedFaces.size}",
+                color = Color(0xFF38BDF8),
+                fontSize = spec.captionSp,
+                fontWeight = FontWeight.Medium
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterTab("All 50", category == null, { category = null })
+            FilterTab(s.allFaces, category == null) { category = null }
             FaceCategory.entries.forEach { cat ->
                 val lbl = when (language) {
                     "fr" -> cat.labelFr
                     "ar" -> cat.labelAr
                     else -> cat.labelEn
                 }
-                FilterTab(lbl, category == cat, { category = cat })
+                FilterTab(lbl, category == cat) { category = cat }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -341,18 +425,28 @@ private fun GalleryScreen(
             contentPadding = PaddingValues(bottom = 16.dp)
         ) {
             items(filtered, key = { it.id }) { face ->
+                val catLabel = when (language) {
+                    "fr" -> face.category.labelFr
+                    "ar" -> face.category.labelAr
+                    else -> face.category.labelEn
+                }
                 Column(
                     modifier = Modifier
                         .liquidGlass(glass, darkMode)
                         .clickable { onSelect(face) }
                         .padding(10.dp)
                 ) {
-                    WatchFacePreview(
+                    WatchFaceArtwork(
                         face = face,
                         accent = face.accent,
+                        hour24 = hour24,
+                        minute = minute,
+                        second = second,
+                        dateLabel = dateLabel,
                         battery = 84,
                         steps = 7842,
                         hr = 68,
+                        compact = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(8.dp))
@@ -365,10 +459,11 @@ private fun GalleryScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${face.index.toString().padStart(2, '0')} · ${face.category.labelEn}",
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+                        text = "${face.index.toString().padStart(2, '0')} · $catLabel",
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                         fontSize = spec.captionSp,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -381,7 +476,7 @@ private fun FilterTab(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0xFF38BDF8) else Color(0x2294A3B8))
+            .background(if (selected) Color(0xFF38BDF8) else Color(0x2894A3B8))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
     ) {
@@ -389,19 +484,28 @@ private fun FilterTab(label: String, selected: Boolean, onClick: () -> Unit) {
             text = label,
             color = if (selected) Color(0xFF05070B) else MaterialTheme.colorScheme.onBackground,
             fontSize = 12.sp,
-            fontWeight = FontWeight.Medium
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
         )
     }
 }
 
 @Composable
 private fun EditorScreen(
+    s: StudioStrings,
     face: WatchFaceTemplate,
     accent: Color,
+    hour24: Int,
+    minute: Int,
+    second: Int,
+    dateLabel: String,
     battery: Int,
     steps: Int,
     heartRate: Int,
     fontWeightStep: Int,
+    activeWeight: FontWeight,
+    is24Hour: Boolean,
+    aodMode: Boolean,
     darkMode: Boolean,
     glass: Boolean,
     onAccentChange: (Color) -> Unit,
@@ -409,40 +513,65 @@ private fun EditorScreen(
     onStepsChange: (Float) -> Unit,
     onHrChange: (Float) -> Unit,
     onWeightChange: (Int) -> Unit,
+    onToggle24h: () -> Unit,
+    onToggleAod: () -> Unit,
+    onSave: () -> Unit,
     onExport: () -> Unit
 ) {
     val spec = LocalAdaptiveSpec.current
+    var savedFlash by remember { mutableStateOf(false) }
     val swatches = listOf(
         Color(0xFF38BDF8), Color(0xFF34D399), Color(0xFFF59E0B),
         Color(0xFFFB7185), Color(0xFFA78BFA), Color(0xFFE2E8F0)
     )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(spec.pagePadding),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(face.name, fontSize = spec.titleSp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
-        Text("${face.category.labelEn} · 368×448 AMOLED · Weight $fontWeightStep", fontSize = spec.captionSp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
-        Spacer(Modifier.height(16.dp))
-        WatchFacePreview(
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "${s.editorTitle} · ${face.name}",
+                fontSize = spec.titleSp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = "${face.category.labelEn} · 368×448 AMOLED",
+                fontSize = spec.captionSp,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f)
+            )
+        }
+
+        WatchFaceArtwork(
             face = face,
             accent = accent,
+            hour24 = hour24,
+            minute = minute,
+            second = second,
+            dateLabel = dateLabel,
             battery = battery,
             steps = steps,
             hr = heartRate,
+            is24Hour = is24Hour,
+            aodMode = aodMode,
+            fontWeight = activeWeight,
+            compact = false,
             modifier = Modifier.width(spec.watchPreviewWidth)
         )
-        Spacer(Modifier.height(16.dp))
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .liquidGlass(glass, darkMode)
-                .padding(spec.cardPadding)
+                .padding(spec.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Accent Color", fontSize = spec.captionSp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
-            Spacer(Modifier.height(8.dp))
+            Text(s.accentColor, fontSize = spec.bodySp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 swatches.forEach { color ->
                     Box(
@@ -459,38 +588,124 @@ private fun EditorScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+
+            Text("${s.fontWeight}: $fontWeightStep", fontSize = spec.bodySp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(400, 500, 600, 700).forEach { w ->
-                    FilterTab("$w", fontWeightStep == w, { onWeightChange(w) })
+                listOf(400 to "Regular", 500 to "Medium", 600 to "Semi", 700 to "Bold").forEach { (w, lbl) ->
+                    FilterTab(lbl, fontWeightStep == w) { onWeightChange(w) }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Text("Battery: $battery%", fontSize = spec.captionSp)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterTab(s.clockFormat24h, is24Hour, onToggle24h)
+                FilterTab(s.aodMode, aodMode, onToggleAod)
+            }
+
+            Text("${s.batteryLabel}: $battery%", fontSize = spec.captionSp, color = MaterialTheme.colorScheme.onBackground)
             Slider(value = battery.toFloat(), onValueChange = onBatteryChange, valueRange = 5f..100f)
-            Text("Steps: $steps", fontSize = spec.captionSp)
+
+            Text("${s.stepsLabel}: $steps", fontSize = spec.captionSp, color = MaterialTheme.colorScheme.onBackground)
             Slider(value = steps.toFloat(), onValueChange = onStepsChange, valueRange = 0f..20000f)
-            Text("Heart Rate: $heartRate bpm", fontSize = spec.captionSp)
+
+            Text("${s.heartRateLabel}: $heartRate bpm", fontSize = spec.captionSp, color = MaterialTheme.colorScheme.onBackground)
             Slider(value = heartRate.toFloat(), onValueChange = onHrChange, valueRange = 45f..190f)
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = onExport,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF05070B)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Inspect & Export RGB565", fontWeight = FontWeight.SemiBold)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        onSave()
+                        savedFlash = true
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (savedFlash) Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (savedFlash) s.savedSuccess else s.saveFace, maxLines = 1)
+                }
+                Button(
+                    onClick = onExport,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF05070B)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(s.goToExport, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PatcherScreen(face: WatchFaceTemplate, darkMode: Boolean, glass: Boolean) {
+private fun PatcherScreen(
+    s: StudioStrings,
+    face: WatchFaceTemplate,
+    accent: Color,
+    hour24: Int,
+    minute: Int,
+    second: Int,
+    dateLabel: String,
+    battery: Int,
+    steps: Int,
+    heartRate: Int,
+    exportHistory: List<ExportRecordEntity>,
+    darkMode: Boolean,
+    glass: Boolean,
+    onRecordExport: (ExportRecordEntity) -> Unit
+) {
+    val context = LocalContext.current
     val spec = LocalAdaptiveSpec.current
-    val sample = remember { BinaryExporter.buildSampleContainer() }
-    val sha = remember { BinaryExporter.sha256Hex(sample) }
-    val hexRows = remember { BinaryExporter.hexDumpRows(sample, 0, 14) }
-    var endian by remember { mutableStateOf("LE") }
+    var endian by remember { mutableStateOf(ByteOrderMode.LITTLE_ENDIAN) }
+    var templateBytes by remember { mutableStateOf(BinaryExporter.buildSampleContainer()) }
+    var templateName by remember { mutableStateOf("sample_ls11_container.bin") }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+    var pendingSaveBytes by remember { mutableStateOf<ByteArray?>(null) }
+
+    val sha = remember(templateBytes) { BinaryExporter.sha256Hex(templateBytes) }
+    val hexRows = remember(templateBytes) { BinaryExporter.hexDumpRows(templateBytes, 0, 10) }
+
+    val openBinLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes != null && bytes.isNotEmpty()) {
+                    templateBytes = bytes
+                    templateName = uri.lastPathSegment?.substringAfterLast('/') ?: "template.bin"
+                    statusMsg = "Loaded $templateName (${bytes.size} bytes)"
+                }
+            } catch (e: Exception) {
+                statusMsg = "Failed to load .bin: ${e.message}"
+            }
+        }
+    }
+
+    val createFileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val data = pendingSaveBytes
+        if (uri != null && data != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(data) }
+                val outSha = BinaryExporter.sha256Hex(data)
+                onRecordExport(
+                    ExportRecordEntity(
+                        id = "exp-${System.currentTimeMillis()}",
+                        fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "${face.id}.bin",
+                        faceName = face.name,
+                        byteOrder = if (endian == ByteOrderMode.LITTLE_ENDIAN) "LE" else "BE",
+                        payloadBytes = data.size,
+                        patchOffsetHex = "0x000040",
+                        originalSha256 = sha,
+                        patchedSha256 = outSha,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+                statusMsg = "Saved ${data.size} bytes · SHA-256 ${outSha.take(12)}…"
+            } catch (e: Exception) {
+                statusMsg = "Export failed: ${e.message}"
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -499,87 +714,404 @@ private fun PatcherScreen(face: WatchFaceTemplate, darkMode: Boolean, glass: Boo
             .padding(spec.pagePadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Binary Exporter & Hex Inspector", fontSize = spec.titleSp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
-        Column(
+        Text(
+            text = s.patcherTitle,
+            fontSize = spec.titleSp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+
+        // Visual Summary Card
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .liquidGlass(glass, darkMode)
-                .padding(spec.cardPadding)
+                .padding(spec.cardPadding),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Active face: ${face.name} · RGB565 ${BinaryExporter.PAYLOAD_SIZE} bytes", fontSize = spec.bodySp)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterTab("Little-Endian", endian == "LE", { endian = "LE" })
-                FilterTab("Big-Endian", endian == "BE", { endian = "BE" })
+            WatchFaceArtwork(
+                face = face,
+                accent = accent,
+                hour24 = hour24,
+                minute = minute,
+                second = second,
+                dateLabel = dateLabel,
+                battery = battery,
+                steps = steps,
+                hr = heartRate,
+                compact = true,
+                modifier = Modifier.width(86.dp)
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(face.name, fontSize = spec.sectionSp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+                Text("368×448 RGB565 · ${BinaryExporter.PAYLOAD_SIZE} bytes", fontSize = spec.captionSp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+                Text(s.byteOrder, fontSize = spec.captionSp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterTab("LE", endian == ByteOrderMode.LITTLE_ENDIAN) { endian = ByteOrderMode.LITTLE_ENDIAN }
+                    FilterTab("BE", endian == ByteOrderMode.BIG_ENDIAN) { endian = ByteOrderMode.BIG_ENDIAN }
+                }
             }
-            Spacer(Modifier.height(10.dp))
-            Text("SHA-256: ${sha.take(28)}…", fontFamily = FontFamily.Monospace, fontSize = spec.captionSp, color = Color(0xFF38BDF8))
         }
+
+        // Actions Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .liquidGlass(glass, darkMode)
-                .padding(spec.cardPadding)
+                .padding(spec.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Sample LS11 Header Hex Preview", fontSize = spec.sectionSp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            hexRows.forEach { row ->
-                Text(row, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color(0xFFCBD5E1), maxLines = 1)
+            Text(
+                text = "Template: $templateName (${templateBytes.size} bytes)",
+                fontSize = spec.bodySp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = "SHA-256: ${sha.take(28)}…",
+                fontFamily = FontFamily.Monospace,
+                fontSize = spec.captionSp,
+                color = Color(0xFF38BDF8)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { openBinLauncher.launch(arrayOf("*/*")) },
+                    modifier = Modifier.weight(1f)
+                ) { Text(s.loadBin, maxLines = 1) }
+                OutlinedButton(
+                    onClick = {
+                        templateBytes = BinaryExporter.buildSampleContainer()
+                        templateName = "sample_ls11_container.bin"
+                        statusMsg = "Loaded synthetic LS11 sample container."
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text(s.loadSample, maxLines = 1) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        val bmp = composeWatchFaceBitmap(face, accent, hour24, minute, dateLabel, battery, heartRate)
+                        pendingSaveBytes = BinaryExporter.bitmapToRgb565(bmp, endian)
+                        createFileLauncher.launch("${face.id}_rgb565.bin")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF05070B)),
+                    modifier = Modifier.weight(1f)
+                ) { Text(s.exportRgb565, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                Button(
+                    onClick = {
+                        val bmp = composeWatchFaceBitmap(face, accent, hour24, minute, dateLabel, battery, heartRate)
+                        val payload = BinaryExporter.bitmapToRgb565(bmp, endian)
+                        val offset = 0x40
+                        if (offset + payload.size <= templateBytes.size) {
+                            val patched = templateBytes.copyOf()
+                            System.arraycopy(payload, 0, patched, offset, payload.size)
+                            pendingSaveBytes = patched
+                            createFileLauncher.launch("${face.id}_patched.bin")
+                        } else {
+                            statusMsg = "Template is too small for offset 0x40 + ${payload.size} bytes."
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34D399), contentColor = Color(0xFF05070B)),
+                    modifier = Modifier.weight(1f)
+                ) { Text(s.patchTemplate, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+            }
+            if (statusMsg != null) {
+                Text(statusMsg!!, fontSize = spec.captionSp, color = Color(0xFF34D399))
+            }
+        }
+
+        // Clean Hex Preview Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(glass, darkMode)
+                .padding(spec.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(s.hexPreview, fontSize = spec.sectionSp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF090C12))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    hexRows.forEach { row ->
+                        Text(row, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color(0xFFCBD5E1), maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        if (exportHistory.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(glass, darkMode)
+                    .padding(spec.cardPadding),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Export History (${exportHistory.size})", fontSize = spec.sectionSp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+                exportHistory.take(6).forEach { rec ->
+                    Text(
+                        text = "${rec.faceName} · ${rec.byteOrder} · ${rec.payloadBytes} B",
+                        fontSize = spec.captionSp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun BleConsoleScreen(uploader: BleUploader, darkMode: Boolean, glass: Boolean) {
+private fun BleConsoleScreen(
+    s: StudioStrings,
+    uploader: BleUploader,
+    darkMode: Boolean,
+    glass: Boolean
+) {
+    val context = LocalContext.current
     val spec = LocalAdaptiveSpec.current
     val state by uploader.state.collectAsState()
+    val isScanning by uploader.isScanning.collectAsState()
+    val devices by uploader.devices.collectAsState()
+    val connectedLabel by uploader.connectedDeviceLabel.collectAsState()
+    val discoveredServices by uploader.discoveredServices.collectAsState()
+    val negotiatedMtu by uploader.negotiatedMtu.collectAsState()
     val logs by uploader.logs.collectAsState()
+
+    var haylouOnly by remember { mutableStateOf(false) }
     var serviceUuid by remember { mutableStateOf(uploader.profile.serviceUuid) }
+    var permissionNotice by remember { mutableStateOf<String?>(null) }
+
+    val requiredPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.all { it }) {
+            permissionNotice = null
+            if (!uploader.isBluetoothEnabled()) {
+                permissionNotice = "Bluetooth is OFF — turn it ON then scan again."
+                try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Exception) {}
+            } else {
+                uploader.startScan()
+            }
+        } else {
+            permissionNotice = "Bluetooth permission is required to find your watch."
+        }
+    }
+
+    val startBleScan = {
+        val missing = requiredPermissions.any {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing) {
+            permLauncher.launch(requiredPermissions)
+        } else if (!uploader.isBluetoothEnabled()) {
+            permissionNotice = "Bluetooth is OFF — turn it ON then scan again."
+            try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Exception) {}
+        } else {
+            permissionNotice = null
+            uploader.startScan()
+        }
+    }
+
+    val visibleDevices = remember(devices, haylouOnly) {
+        if (haylouOnly) devices.filter { it.isHaylouMatch } else devices
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(spec.pagePadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("BLE Uploader · $state", fontSize = spec.titleSp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+        Text(
+            text = "${s.bleTitle} · $state",
+            fontSize = spec.titleSp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .liquidGlass(glass, darkMode)
-                .padding(spec.cardPadding)
+                .padding(spec.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    imageVector = when {
+                        connectedLabel != null -> Icons.Default.BluetoothConnected
+                        isScanning -> Icons.Default.BluetoothSearching
+                        else -> Icons.Default.Bluetooth
+                    },
+                    contentDescription = null,
+                    tint = if (connectedLabel != null) Color(0xFF34D399) else Color(0xFF38BDF8)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = connectedLabel ?: if (isScanning) s.searching else s.noDeviceConnected,
+                        fontSize = spec.bodySp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "MTU: ${negotiatedMtu ?: "—"} · ${devices.size}",
+                        fontSize = spec.captionSp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f)
+                    )
+                }
+                if (isScanning) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF38BDF8))
+            }
+
+            if (permissionNotice != null) {
+                Text(permissionNotice!!, fontSize = spec.captionSp, color = Color(0xFFFBBF24))
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { if (isScanning) uploader.stopScan() else startBleScan() },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isScanning) Color(0xFFFB7185) else Color(0xFF38BDF8),
+                        contentColor = Color(0xFF05070B)
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (isScanning) s.stopScan else s.scanWatch, fontWeight = FontWeight.SemiBold) }
+                if (connectedLabel != null) {
+                    OutlinedButton(onClick = { uploader.disconnect() }) { Text(s.disconnect) }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterTab("${s.allBle} (${devices.size})", !haylouOnly) { haylouOnly = false }
+                FilterTab(s.haylouOnly, haylouOnly) { haylouOnly = true }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(glass, darkMode)
+                .padding(spec.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(s.nearbyDevices, fontSize = spec.sectionSp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+            if (visibleDevices.isEmpty()) {
+                Text(
+                    text = if (isScanning) s.searching else s.noDeviceConnected,
+                    fontSize = spec.captionSp,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f)
+                )
+            } else {
+                visibleDevices.forEach { dev ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x1894A3B8))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = dev.name,
+                                fontSize = spec.bodySp,
+                                fontWeight = if (dev.isHaylouMatch) FontWeight.Bold else FontWeight.Medium,
+                                color = if (dev.isHaylouMatch) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${dev.address} · ${dev.rssi} dBm",
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = { uploader.connect(dev) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (dev.isHaylouMatch) Color(0xFF34D399) else Color(0xFF38BDF8),
+                                contentColor = Color(0xFF05070B)
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) { Text(s.connect, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+        }
+
+        if (discoveredServices.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(glass, darkMode)
+                    .padding(spec.cardPadding),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(s.discoveredGatt, fontSize = spec.sectionSp, fontWeight = FontWeight.SemiBold, color = Color(0xFF34D399))
+                discoveredServices.take(24).forEach { line ->
+                    Text(line, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(glass, darkMode)
+                .padding(spec.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             OutlinedTextField(
                 value = serviceUuid,
                 onValueChange = { serviceUuid = it },
-                label = { Text("Service UUID (HCI Placeholder)") },
+                label = { Text("Service UUID") },
                 modifier = Modifier.fillMaxWidth()
             )
-            Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { uploader.runDryRun(BinaryExporter.PAYLOAD_SIZE) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF05070B))
-                ) {
-                    Text("Run Dry-Run", fontWeight = FontWeight.SemiBold)
-                }
-                Button(onClick = { uploader.abort() }) { Text("Abort") }
-                Button(onClick = { uploader.clearLogs() }) { Text("Clear") }
+                ) { Text(s.dryRun, fontWeight = FontWeight.SemiBold) }
+                OutlinedButton(onClick = { uploader.abort() }) { Text(s.abort) }
+                OutlinedButton(onClick = { uploader.clearLogs() }) { Text(s.clear) }
             }
         }
-        LazyColumn(
+
+        Column(
             modifier = Modifier
-                .weight(1f)
                 .fillMaxWidth()
                 .liquidGlass(glass, darkMode)
-                .padding(spec.cardPadding)
+                .padding(spec.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            items(logs) { entry ->
+            Text("${s.packetLog} (${logs.size})", fontSize = spec.sectionSp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+            logs.take(35).forEach { entry ->
                 Text(
                     text = "${entry.direction} ${entry.frameType} #${entry.seq}  ${entry.hexPreview}",
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     color = when (entry.direction) {
                         "TX" -> Color(0xFF38BDF8)
                         "RX" -> Color(0xFF34D399)
@@ -593,9 +1125,12 @@ private fun BleConsoleScreen(uploader: BleUploader, darkMode: Boolean, glass: Bo
 
 @Composable
 private fun SettingsScreen(
+    s: StudioStrings,
     language: String,
     darkMode: Boolean,
     glass: Boolean,
+    savedCount: Int,
+    exportCount: Int,
     onLanguageChange: (String) -> Unit,
     onDarkModeChange: (Boolean) -> Unit,
     onGlassChange: (Boolean) -> Unit
@@ -608,7 +1143,12 @@ private fun SettingsScreen(
             .padding(spec.pagePadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Settings", fontSize = spec.titleSp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+        Text(
+            text = s.settingsTitle,
+            fontSize = spec.titleSp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -616,18 +1156,19 @@ private fun SettingsScreen(
                 .padding(spec.cardPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Language (Navigation stays LTR)", fontSize = spec.sectionSp, fontWeight = FontWeight.SemiBold)
+            Text(s.languageTitle, fontSize = spec.sectionSp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+            Text(s.languageHint, fontSize = spec.captionSp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.68f))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterTab("English", language == "en", { onLanguageChange("en") })
-                FilterTab("Français", language == "fr", { onLanguageChange("fr") })
-                FilterTab("العربية", language == "ar", { onLanguageChange("ar") })
+                FilterTab("English", language == "en") { onLanguageChange("en") }
+                FilterTab("Français", language == "fr") { onLanguageChange("fr") }
+                FilterTab("العربية", language == "ar") { onLanguageChange("ar") }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("AMOLED Dark Mode", fontSize = spec.bodySp)
+                Text(s.darkMode, fontSize = spec.bodySp, color = MaterialTheme.colorScheme.onBackground)
                 Switch(checked = darkMode, onCheckedChange = onDarkModeChange)
             }
             Row(
@@ -635,9 +1176,20 @@ private fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Dark Liquid Glass", fontSize = spec.bodySp)
+                Text(s.liquidGlass, fontSize = spec.bodySp, color = MaterialTheme.colorScheme.onBackground)
                 Switch(checked = glass, onCheckedChange = onGlassChange)
             }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(glass, darkMode)
+                .padding(spec.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(s.versionInfo, fontSize = spec.sectionSp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+            Text("Haylou RS4 Plus (LS11) · 368×448 AMOLED", fontSize = spec.captionSp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+            Text("${s.savedFaces}: $savedCount · Exports: $exportCount", fontSize = spec.captionSp, color = Color(0xFF38BDF8))
         }
     }
 }
