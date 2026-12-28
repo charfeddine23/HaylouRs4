@@ -11,12 +11,20 @@ interface EditorViewProps {
   config: WatchFaceConfig;
   nowDate: Date;
   liquidGlass: boolean;
+  developerMode: boolean;
   onChangeConfig: (next: WatchFaceConfig) => void;
   onSaveFace: (config: WatchFaceConfig) => void;
   onOpenPatcher: () => void;
 }
 
-const FONT_WEIGHTS: FontWeightOption[] = [300, 400, 500, 600, 700, 800];
+const FONT_WEIGHTS: { value: FontWeightOption; label: string }[] = [
+  { value: 300, label: 'Thin' },
+  { value: 400, label: 'Reg' },
+  { value: 500, label: 'Med' },
+  { value: 600, label: 'Semi' },
+  { value: 700, label: 'Bold' },
+  { value: 800, label: 'Max' },
+];
 
 export function EditorView({
   t,
@@ -24,6 +32,7 @@ export function EditorView({
   config,
   nowDate,
   liquidGlass,
+  developerMode,
   onChangeConfig,
   onSaveFace,
   onOpenPatcher,
@@ -49,7 +58,9 @@ export function EditorView({
             {t.editorTitle}
           </h1>
           <p className="sp-caption text-[var(--ink-secondary)] mt-1">
-            {String(template.index).padStart(2, '0')} · {template.name} · {t.categories[template.category]} · 368 × 448
+            {developerMode
+              ? `${String(template.index).padStart(2, '0')} · ${template.name} · ${t.categories[template.category]} · 368 × 448`
+              : `${template.name} · ${t.categories[template.category]}`}
           </p>
         </div>
         <div className="flex items-center gap-2.5 mt-2 sm:mt-0">
@@ -96,10 +107,12 @@ export function EditorView({
               </div>
             </div>
 
-            <div className="w-full flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] sp-caption text-[var(--ink-muted)] font-mono-data">
-              <span>368 × 448 px</span>
-              <span>329,728 bytes (RGB565)</span>
-            </div>
+            {developerMode && (
+              <div className="w-full flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] sp-caption text-[var(--ink-muted)] font-mono-data">
+                <span>368 × 448 px</span>
+                <span>329,728 bytes (RGB565)</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -123,16 +136,16 @@ export function EditorView({
                 <div className="grid grid-cols-6 gap-1 p-1 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)]">
                   {FONT_WEIGHTS.map((w) => (
                     <button
-                      key={w}
+                      key={w.value}
                       type="button"
-                      onClick={() => patch({ fontWeight: w })}
-                      className={`h-9 rounded-lg font-mono-data sp-caption transition-colors ${
-                        config.fontWeight === w
+                      onClick={() => patch({ fontWeight: w.value })}
+                      className={`h-9 rounded-lg text-[11px] transition-colors ${
+                        config.fontWeight === w.value
                           ? 'bg-[var(--accent)] text-slate-950 font-bold'
                           : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                       }`}
                     >
-                      {w}
+                      {developerMode ? w.value : w.label}
                     </button>
                   ))}
                 </div>
@@ -142,7 +155,9 @@ export function EditorView({
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <span className="sp-caption font-medium text-[var(--ink-secondary)]">{t.accentColor}</span>
-                <span className="sp-caption font-mono-data text-[var(--ink-muted)]">{config.accentColor.toUpperCase()}</span>
+                {developerMode && (
+                  <span className="sp-caption font-mono-data text-[var(--ink-muted)]">{config.accentColor.toUpperCase()}</span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
                 {ACCENT_SWATCHES.map((hex) => (

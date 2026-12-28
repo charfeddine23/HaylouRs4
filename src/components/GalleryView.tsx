@@ -71,7 +71,7 @@ export function GalleryView({
             {t.brand}
           </h1>
           <p className="sp-caption mt-1.5 text-[var(--ink-secondary)]">
-            Haylou RS4 Plus (LS11) · 368 × 448 AMOLED · {filtered.length} {t.facesCount}
+            Haylou RS4 Plus · {filtered.length} {t.facesCount}
           </p>
         </div>
 
@@ -165,9 +165,15 @@ export function GalleryView({
                     <p className="sp-caption text-[var(--ink-muted)] truncate mt-0.5">
                       {t.categories[saved.category]}
                     </p>
-                    <p className="sp-caption font-mono-data text-[var(--ink-muted)] mt-1">
-                      {saved.accentColor} · {saved.fontWeight}
-                    </p>
+                    <div className="flex items-center gap-1.5 mt-1">
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/20 shrink-0"
+                        style={{ backgroundColor: saved.accentColor }}
+                      />
+                      <span className="sp-caption text-[var(--ink-muted)]">
+                        {saved.is24Hour ? '24h' : '12h'}
+                      </span>
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -222,14 +228,9 @@ export function GalleryView({
                   />
                 </div>
                 <div className="pt-2.5 px-0.5 flex flex-col gap-0.5 min-w-0">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-display font-semibold text-sm text-[var(--ink-primary)] truncate group-hover:text-[var(--accent)] transition-colors">
-                      {face.name}
-                    </span>
-                    <span className="font-mono-data sp-caption text-[var(--ink-muted)] shrink-0">
-                      {String(face.index).padStart(2, '0')}
-                    </span>
-                  </div>
+                  <span className="font-display font-semibold text-sm text-[var(--ink-primary)] truncate group-hover:text-[var(--accent)] transition-colors">
+                    {face.name}
+                  </span>
                   <span className="sp-caption text-[var(--ink-muted)] truncate">
                     {t.categories[face.category]}
                   </span>

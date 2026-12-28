@@ -260,8 +260,6 @@ export default function App() {
             liquidGlass={settings.liquidGlass}
             activeTemplate={activeTemplate}
             activeConfig={activeConfig}
-            savedCount={savedFaces.length}
-            exportCount={exportHistory.length}
             onNavigate={setActiveTab}
             onSelectTemplate={handleSelectTemplate}
           />
@@ -284,6 +282,7 @@ export default function App() {
             config={activeConfig}
             nowDate={nowDate}
             liquidGlass={settings.liquidGlass}
+            developerMode={settings.developerMode}
             onChangeConfig={setActiveConfig}
             onSaveFace={handleSaveFace}
             onOpenPatcher={() => setActiveTab('patcher')}
@@ -296,6 +295,7 @@ export default function App() {
             config={activeConfig}
             nowDate={nowDate}
             liquidGlass={settings.liquidGlass}
+            developerMode={settings.developerMode}
             defaultByteOrder={settings.defaultByteOrder}
             exportHistory={exportHistory}
             onRecordExport={handleRecordExport}
@@ -309,6 +309,7 @@ export default function App() {
           <BleView
             t={t}
             liquidGlass={settings.liquidGlass}
+            developerMode={settings.developerMode}
             profiles={profiles}
             activeProfile={activeProfile}
             payloadBytes={payloadBytes}

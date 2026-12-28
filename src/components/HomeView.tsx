@@ -10,8 +10,6 @@ interface HomeViewProps {
   liquidGlass: boolean;
   activeTemplate: WatchFaceTemplate;
   activeConfig: WatchFaceConfig;
-  savedCount: number;
-  exportCount: number;
   onNavigate: (tab: NavTab) => void;
   onSelectTemplate: (template: WatchFaceTemplate) => void;
 }
@@ -69,8 +67,6 @@ export function HomeView({
   liquidGlass,
   activeTemplate,
   activeConfig,
-  savedCount,
-  exportCount,
   onNavigate,
   onSelectTemplate,
 }: HomeViewProps) {
@@ -94,7 +90,7 @@ export function HomeView({
                 {t.deviceCardTitle}
               </h1>
               <p className="sp-caption text-[var(--ink-secondary)]">
-                368 × 448 AMOLED · {activeTemplate.name} · {savedCount} saved · {exportCount} exports
+                {activeTemplate.name}
               </p>
             </div>
 
@@ -168,7 +164,7 @@ export function HomeView({
             onClick={() => onNavigate('editor')}
             className="sp-caption font-medium text-[var(--accent)] flex items-center gap-0.5 hover:underline"
           >
-            Edit values
+            {t.editValues}
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -231,7 +227,7 @@ export function HomeView({
               <Heart className="w-4 h-4 text-[#FF5B4D]" />
               {t.heartRate}
             </span>
-            <span className="sp-caption text-[var(--ink-muted)]">Preview</span>
+            <span className="sp-caption text-[var(--ink-muted)]">{t.previewBadge}</span>
           </div>
           <div className="flex items-baseline gap-1.5">
             <span className="font-display text-3xl font-bold font-mono-data text-[var(--ink-primary)]">
@@ -256,7 +252,7 @@ export function HomeView({
               <Moon className="w-4 h-4 text-[#6366F1]" />
               {t.sleepLabel}
             </span>
-            <span className="sp-caption text-[var(--ink-muted)]">Sample</span>
+            <span className="sp-caption text-[var(--ink-muted)]">{t.sampleBadge}</span>
           </div>
           <div className="flex items-baseline gap-1.5">
             <span className="font-display text-3xl font-bold font-mono-data text-[var(--ink-primary)]">
@@ -276,7 +272,7 @@ export function HomeView({
             <span className="font-medium sp-body text-[var(--ink-primary)]">
               {t.spo2Label}
             </span>
-            <span className="sp-caption text-[var(--ink-muted)]">Sample</span>
+            <span className="sp-caption text-[var(--ink-muted)]">{t.sampleBadge}</span>
           </div>
           <div className="flex items-baseline gap-1.5">
             <span className="font-display text-3xl font-bold font-mono-data text-[#16C98D]">

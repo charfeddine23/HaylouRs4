@@ -125,6 +125,7 @@ export interface StudioSettings {
   language: AppLanguage;
   darkMode: boolean;
   liquidGlass: boolean;
+  developerMode: boolean;
   defaultByteOrder: ByteOrder;
   activeProfileId: string;
 }

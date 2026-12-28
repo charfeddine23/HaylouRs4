@@ -27,6 +27,7 @@ interface PatcherViewProps {
   config: WatchFaceConfig;
   nowDate: Date;
   liquidGlass: boolean;
+  developerMode: boolean;
   defaultByteOrder: ByteOrder;
   exportHistory: ExportRecordEntity[];
   onRecordExport: (record: ExportRecordEntity) => void;
@@ -42,6 +43,7 @@ export function PatcherView({
   config,
   nowDate,
   liquidGlass,
+  developerMode,
   defaultByteOrder,
   exportHistory,
   onRecordExport,
@@ -64,12 +66,14 @@ export function PatcherView({
   const [backupBytes, setBackupBytes] = useState<Uint8Array | null>(null);
   const [patchedSha, setPatchedSha] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [showTech, setShowTech] = useState(false);
 
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const decodedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const surface = liquidGlass ? 'liquid-glass' : 'surface-solid';
+  const showDev = developerMode || showTech;
 
   // Render active face & encode real RGB565 whenever face, byteOrder, or dithering changes
   useEffect(() => {
@@ -212,7 +216,9 @@ export function PatcherView({
             {t.patcherTitle}
           </h1>
           <p className="sp-caption text-[var(--ink-secondary)] mt-1">
-            {config.customName} · 368 × 448 · {RGB565_PAYLOAD_BYTES.toLocaleString()} bytes RGB565
+            {showDev
+              ? `${config.customName} · 368 × 448 · ${RGB565_PAYLOAD_BYTES.toLocaleString()} bytes RGB565`
+              : `${config.customName} · ${Math.round(RGB565_PAYLOAD_BYTES / 1024)} KB`}
           </p>
         </div>
         <button
@@ -261,9 +267,11 @@ export function PatcherView({
               <span className="sp-caption text-[var(--ink-muted)]">{t.compareRgb565}</span>
             </div>
           </div>
-          <div className="pt-2 border-t border-[var(--border-subtle)] sp-caption font-mono-data text-[var(--ink-muted)] break-all">
-            Payload SHA-256: {payloadSha ? `${payloadSha.slice(0, 24)}…${payloadSha.slice(-8)}` : 'computing…'}
-          </div>
+          {showDev && (
+            <div className="pt-2 border-t border-[var(--border-subtle)] sp-caption font-mono-data text-[var(--ink-muted)] break-all">
+              Payload SHA-256: {payloadSha ? `${payloadSha.slice(0, 24)}…${payloadSha.slice(-8)}` : 'computing…'}
+            </div>
+          )}
         </section>
 
         {/* Encoding, Template Loading & Safe Patching */}
@@ -362,58 +370,75 @@ export function PatcherView({
           </div>
 
           {/* SHA-256 Verification & Safe Downloads */}
-          <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-3">
-            <span className="sp-caption font-semibold text-[var(--ink-secondary)]">{t.checksumTitle}</span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sp-caption font-mono-data">
-              <div className="p-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)]">
-                <span className="text-[var(--ink-muted)] block mb-0.5">Original Template</span>
-                <span className="text-[var(--ink-primary)] break-all">
-                  {originalSha ? `${originalSha.slice(0, 20)}…${originalSha.slice(-10)}` : '—'}
-                </span>
-              </div>
-              <div className="p-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)]">
-                <span className="text-[var(--ink-muted)] block mb-0.5">Patched Output</span>
-                <span className="text-emerald-400 break-all">
-                  {patchedSha ? `${patchedSha.slice(0, 20)}…${patchedSha.slice(-10)}` : '—'}
-                </span>
-              </div>
-            </div>
+          {(showDev || (patchedBytes && backupBytes)) && (
+            <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-3">
+              {showDev && (
+                <>
+                  <span className="sp-caption font-semibold text-[var(--ink-secondary)]">{t.checksumTitle}</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sp-caption font-mono-data">
+                    <div className="p-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)]">
+                      <span className="text-[var(--ink-muted)] block mb-0.5">Original Template</span>
+                      <span className="text-[var(--ink-primary)] break-all">
+                        {originalSha ? `${originalSha.slice(0, 20)}…${originalSha.slice(-10)}` : '—'}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)]">
+                      <span className="text-[var(--ink-muted)] block mb-0.5">Patched Output</span>
+                      <span className="text-emerald-400 break-all">
+                        {patchedSha ? `${patchedSha.slice(0, 20)}…${patchedSha.slice(-10)}` : '—'}
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
 
-            {patchedBytes && backupBytes && (
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerBinaryDownload(
-                      patchedBytes,
-                      `${templateFileName.replace(/\.bin$/i, '')}_patched.bin`
-                    )
-                  }
-                  className="min-h-[40px] px-4 rounded-xl bg-[var(--accent)] text-slate-950 font-semibold sp-caption flex items-center gap-2"
-                >
-                  <Download className="w-4 h-4" />
-                  {t.downloadPatched}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerBinaryDownload(
-                      backupBytes,
-                      `${templateFileName.replace(/\.bin$/i, '')}_backup.bin`
-                    )
-                  }
-                  className="min-h-[40px] px-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)] text-[var(--ink-primary)] font-medium sp-caption flex items-center gap-2"
-                >
-                  <Download className="w-4 h-4" />
-                  {t.downloadBackup}
-                </button>
-              </div>
-            )}
-          </div>
+              {patchedBytes && backupBytes && (
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerBinaryDownload(
+                        patchedBytes,
+                        `${templateFileName.replace(/\.bin$/i, '')}_patched.bin`
+                      )
+                    }
+                    className="min-h-[40px] px-4 rounded-xl bg-[var(--accent)] text-slate-950 font-semibold sp-caption flex items-center gap-2"
+                  >
+                    <Download className="w-4 h-4" />
+                    {t.downloadPatched}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerBinaryDownload(
+                        backupBytes,
+                        `${templateFileName.replace(/\.bin$/i, '')}_backup.bin`
+                      )
+                    }
+                    className="min-h-[40px] px-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)] text-[var(--ink-primary)] font-medium sp-caption flex items-center gap-2"
+                  >
+                    <Download className="w-4 h-4" />
+                    {t.downloadBackup}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       </div>
 
-      {/* Virtualized Hex Inspector */}
+      {!developerMode && (
+        <button
+          type="button"
+          onClick={() => setShowTech((v) => !v)}
+          className={`${surface} min-h-[42px] px-4 rounded-xl sp-caption font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] self-start`}
+        >
+          {showTech ? t.hideTechnical : t.showTechnical}
+        </button>
+      )}
+
+      {/* Virtualized Hex Inspector (Developer Mode) */}
+      {showDev && (
       <section className={`${surface} adaptive-card flex flex-col gap-4`}>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -536,6 +561,7 @@ export function PatcherView({
           </div>
         )}
       </section>
+      )}
 
       {/* Export History (Room mirror) */}
       <section className={`${surface} adaptive-card flex flex-col gap-3`}>
@@ -546,30 +572,32 @@ export function PatcherView({
           <p className="sp-caption text-[var(--ink-muted)]">{t.noExports}</p>
         ) : (
           <div className="overflow-x-auto studio-scroll">
-            <table className="w-full text-left text-xs min-w-[640px]">
+            <table className="w-full text-left text-xs min-w-[480px]">
               <thead className="text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
                 <tr>
                   <th className="py-2 pr-3 font-medium">File</th>
                   <th className="py-2 px-3 font-medium">Face</th>
-                  <th className="py-2 px-3 font-medium">Order</th>
-                  <th className="py-2 px-3 font-medium">Offset</th>
+                  {showDev && <th className="py-2 px-3 font-medium">Order</th>}
+                  {showDev && <th className="py-2 px-3 font-medium">Offset</th>}
                   <th className="py-2 px-3 font-medium">Size</th>
-                  <th className="py-2 pl-3 font-medium">SHA-256</th>
+                  {showDev && <th className="py-2 pl-3 font-medium">SHA-256</th>}
                 </tr>
               </thead>
               <tbody>
                 {exportHistory.map((rec) => (
                   <tr key={rec.id} className="border-b border-[var(--border-subtle)]">
-                    <td className="py-2.5 pr-3 font-mono-data text-[var(--ink-primary)]">{rec.fileName}</td>
+                    <td className="py-2.5 pr-3 text-[var(--ink-primary)]">{rec.fileName}</td>
                     <td className="py-2.5 px-3 text-[var(--ink-secondary)]">{rec.faceName}</td>
-                    <td className="py-2.5 px-3 font-mono-data text-[var(--ink-secondary)]">{rec.byteOrder}</td>
-                    <td className="py-2.5 px-3 font-mono-data text-[var(--ink-secondary)]">{rec.patchOffsetHex}</td>
-                    <td className="py-2.5 px-3 font-mono-data text-[var(--ink-secondary)]">
-                      {rec.payloadBytes.toLocaleString()} B
+                    {showDev && <td className="py-2.5 px-3 font-mono-data text-[var(--ink-secondary)]">{rec.byteOrder}</td>}
+                    {showDev && <td className="py-2.5 px-3 font-mono-data text-[var(--ink-secondary)]">{rec.patchOffsetHex}</td>}
+                    <td className="py-2.5 px-3 text-[var(--ink-secondary)]">
+                      {showDev ? `${rec.payloadBytes.toLocaleString()} B` : `${Math.round(rec.payloadBytes / 1024)} KB`}
                     </td>
-                    <td className="py-2.5 pl-3 font-mono-data text-[var(--ink-muted)]">
-                      {rec.patchedSha256.slice(0, 14)}…
-                    </td>
+                    {showDev && (
+                      <td className="py-2.5 pl-3 font-mono-data text-[var(--ink-muted)]">
+                        {rec.patchedSha256.slice(0, 14)}…
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

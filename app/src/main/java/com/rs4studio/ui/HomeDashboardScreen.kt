@@ -140,7 +140,7 @@ fun HomeDashboardScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "${activeFace.name} · 368×448 · $savedCount saved · $exportCount exp",
+                    text = activeFace.name,
                     fontSize = spec.captionSp,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
                     maxLines = 1,
@@ -294,7 +294,7 @@ fun HomeDashboardScreen(
             ) {
                 Text("${s.sleepLabel} · ${s.spo2Label}", fontSize = spec.captionSp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
                 Text("7h 24m", fontFamily = FontFamily.Monospace, fontSize = spec.sectionSp, fontWeight = FontWeight.Bold, color = Color(0xFF6366F1))
-                Text("SpO2  98%", fontFamily = FontFamily.Monospace, fontSize = spec.captionSp, fontWeight = FontWeight.SemiBold, color = Color(0xFF16C98D))
+                Text("SpO2  98% · ${s.sampleBadge}", fontFamily = FontFamily.Monospace, fontSize = spec.captionSp, fontWeight = FontWeight.SemiBold, color = Color(0xFF16C98D), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

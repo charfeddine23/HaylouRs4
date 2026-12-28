@@ -88,6 +88,13 @@ export interface TranslationStrings {
   copied: string;
   clearStorage: string;
   resetDefaults: string;
+  devMode: string;
+  devModeHint: string;
+  showTechnical: string;
+  hideTechnical: string;
+  sampleBadge: string;
+  previewBadge: string;
+  editValues: string;
   categories: Record<FaceCategory, string>;
 }
 
@@ -179,6 +186,13 @@ const EN: TranslationStrings = {
   copied: 'Copied',
   clearStorage: 'Clear Local History',
   resetDefaults: 'Reset Defaults',
+  devMode: 'Developer Mode',
+  devModeHint: 'Show raw Hex, UUIDs, SHA-256, packet logs, and source code',
+  showTechnical: 'Show technical details',
+  hideTechnical: 'Hide technical details',
+  sampleBadge: 'Sample',
+  previewBadge: 'Preview',
+  editValues: 'Edit values',
   categories: {
     liquid_glass: 'Liquid Glass & Minimal',
     amoled_telemetry: 'AMOLED Telemetry',
@@ -276,6 +290,13 @@ const FR: TranslationStrings = {
   copied: 'Copié',
   clearStorage: 'Vider l’historique',
   resetDefaults: 'Réinitialiser',
+  devMode: 'Mode développeur',
+  devModeHint: 'Afficher Hex, UUID, SHA-256, journaux et code source',
+  showTechnical: 'Afficher les détails techniques',
+  hideTechnical: 'Masquer les détails techniques',
+  sampleBadge: 'Exemple',
+  previewBadge: 'Aperçu',
+  editValues: 'Modifier',
   categories: {
     liquid_glass: 'Liquid Glass & Minimal',
     amoled_telemetry: 'Télémétrie AMOLED',
@@ -373,6 +394,13 @@ const AR: TranslationStrings = {
   copied: 'تم النسخ',
   clearStorage: 'مسح السجل المحلي',
   resetDefaults: 'إعادة الضبط',
+  devMode: 'وضع المطور',
+  devModeHint: 'إظهار Hex و UUIDs و SHA-256 وسجل الحزم والكود المصدري',
+  showTechnical: 'إظهار التفاصيل التقنية',
+  hideTechnical: 'إخفاء التفاصيل التقنية',
+  sampleBadge: 'نموذج معاينة',
+  previewBadge: 'معاينة',
+  editValues: 'تعديل القيم',
   categories: {
     liquid_glass: 'زجاج سائل وبسيط',
     amoled_telemetry: 'قياسات AMOLED',

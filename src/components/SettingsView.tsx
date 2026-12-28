@@ -29,8 +29,10 @@ export function SettingsView({
   const [activeFileIdx, setActiveFileIdx] = useState(0);
   const [copiedPath, setCopiedPath] = useState('');
   const [resetConfirm, setResetConfirm] = useState(false);
+  const [showSource, setShowSource] = useState(false);
 
   const surface = settings.liquidGlass ? 'liquid-glass' : 'surface-solid';
+  const showDev = settings.developerMode || showSource;
   const activeFile = KOTLIN_BLUEPRINT_FILES[activeFileIdx] ?? KOTLIN_BLUEPRINT_FILES[0];
 
   const handleCopy = async () => {
@@ -109,6 +111,19 @@ export function SettingsView({
               {settings.liquidGlass ? 'ON' : 'OFF'}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => onUpdateSettings({ ...settings, developerMode: !settings.developerMode })}
+            className="min-h-[46px] px-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 text-start sp-caption"
+          >
+            <span className="min-w-0">
+              <span className="text-[var(--ink-primary)] font-medium block">{t.devMode}</span>
+              <span className="text-[11px] text-[var(--ink-muted)] block">{t.devModeHint}</span>
+            </span>
+            <span className="font-mono-data text-[var(--accent)] shrink-0">
+              {settings.developerMode ? 'ON' : 'OFF'}
+            </span>
+          </button>
         </section>
 
         {/* Defaults & Local Storage */}
@@ -165,7 +180,19 @@ export function SettingsView({
         </section>
       </div>
 
-      {/* GitHub Secrets Checklist for Automated APK Releases */}
+      {!settings.developerMode && (
+        <button
+          type="button"
+          onClick={() => setShowSource((v) => !v)}
+          className={`${surface} min-h-[42px] px-4 rounded-xl sp-caption font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] self-start`}
+        >
+          {showSource ? t.hideTechnical : t.showTechnical}
+        </button>
+      )}
+
+      {/* GitHub Secrets Checklist for Automated APK Releases (Developer Mode) */}
+      {showDev && (
+      <>
       <section className={`${surface} adaptive-card flex flex-col gap-3`}>
         <h2 className="font-display sp-section font-semibold text-[var(--ink-primary)]">
           Automated GitHub Release CI/CD Secrets
@@ -251,6 +278,8 @@ export function SettingsView({
           </pre>
         </div>
       </section>
+      </>
+      )}
     </div>
   );
 }

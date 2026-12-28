@@ -16,6 +16,7 @@ import {
 interface BleViewProps {
   t: TranslationStrings;
   liquidGlass: boolean;
+  developerMode: boolean;
   profiles: DeviceProfileEntity[];
   activeProfile: DeviceProfileEntity;
   payloadBytes: Uint8Array | null;
@@ -68,6 +69,7 @@ function nowStamp(): string {
 export function BleView({
   t,
   liquidGlass,
+  developerMode,
   profiles,
   activeProfile,
   payloadBytes,
@@ -88,12 +90,14 @@ export function BleView({
   const [profileSaved, setProfileSaved] = useState(false);
   const [qrInput, setQrInput] = useState('');
   const [qrStatus, setQrStatus] = useState<string | null>(null);
+  const [showTech, setShowTech] = useState(false);
 
   const timerRef = useRef<number | null>(null);
   const injectNackRef = useRef(false);
   const abortRef = useRef(false);
 
   const surface = liquidGlass ? 'liquid-glass' : 'surface-solid';
+  const showDev = developerMode || showTech;
   const webBtAvailable = typeof navigator !== 'undefined' && 'bluetooth' in navigator;
 
   useEffect(() => {
@@ -458,53 +462,63 @@ export function BleView({
             {t.bleTitle}
           </h1>
           <p className="sp-caption text-[var(--ink-secondary)] mt-1">
-            BluetoothGatt scaffold · Chunked state machine · State: <span className="font-mono-data text-[var(--accent)]">{bleState}</span>
+            {showDev ? (
+              <>BluetoothGatt scaffold · Chunked state machine · State: <span className="font-mono-data text-[var(--accent)]">{bleState}</span></>
+            ) : (
+              connectedName ? connectedName : 'Haylou RS4 Plus'
+            )}
           </p>
         </div>
 
-        {/* Dry-Run vs Live Web Bluetooth Switch */}
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)] self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setDryRun(true)}
-            className={`min-h-[38px] px-3.5 rounded-lg sp-caption font-medium transition-colors ${
-              dryRun ? 'bg-[var(--accent)] text-slate-950 font-semibold' : 'text-[var(--ink-secondary)]'
-            }`}
-          >
-            {t.dryRunMode}
-          </button>
-          <button
-            type="button"
-            onClick={() => setDryRun(false)}
-            className={`min-h-[38px] px-3.5 rounded-lg sp-caption font-medium transition-colors ${
-              !dryRun ? 'bg-[var(--accent)] text-slate-950 font-semibold' : 'text-[var(--ink-secondary)]'
-            }`}
-          >
-            {t.liveBleMode}
-          </button>
-        </div>
+        {/* Dry-Run vs Live Web Bluetooth Switch (Developer Mode) */}
+        {showDev && (
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)] self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setDryRun(true)}
+              className={`min-h-[38px] px-3.5 rounded-lg sp-caption font-medium transition-colors ${
+                dryRun ? 'bg-[var(--accent)] text-slate-950 font-semibold' : 'text-[var(--ink-secondary)]'
+              }`}
+            >
+              {t.dryRunMode}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDryRun(false)}
+              className={`min-h-[38px] px-3.5 rounded-lg sp-caption font-medium transition-colors ${
+                !dryRun ? 'bg-[var(--accent)] text-slate-950 font-semibold' : 'text-[var(--ink-secondary)]'
+              }`}
+            >
+              {t.liveBleMode}
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* HCI Verification Notice */}
-      <div className={`${surface} rounded-2xl px-4 py-3 flex items-start gap-3`}>
-        <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-        <p className="sp-caption text-[var(--ink-secondary)] leading-relaxed">
-          Default UUIDs and opcodes below are <strong className="text-[var(--ink-primary)]">configurable placeholders</strong>.
-          Confirm exact Haylou RS4 Plus (LS11) values from your captured <span className="font-mono-data">btsnoop_hci.log</span> before sending real writes.
-          Dry-Run mode lets you inspect every outgoing frame safely.
-        </p>
-      </div>
+      {/* HCI Verification Notice (Developer Mode) */}
+      {showDev && (
+        <div className={`${surface} rounded-2xl px-4 py-3 flex items-start gap-3`}>
+          <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <p className="sp-caption text-[var(--ink-secondary)] leading-relaxed">
+            Default UUIDs and opcodes below are <strong className="text-[var(--ink-primary)]">configurable placeholders</strong>.
+            Confirm exact Haylou RS4 Plus (LS11) values from your captured <span className="font-mono-data">btsnoop_hci.log</span> before sending real writes.
+            Dry-Run mode lets you inspect every outgoing frame safely.
+          </p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 adaptive-gap items-start">
         {/* Transfer State Machine & Controls */}
-        <section className={`${surface} adaptive-card lg:col-span-5 flex flex-col gap-5`}>
+        <section className={`${surface} adaptive-card ${showDev ? 'lg:col-span-5' : 'lg:col-span-12'} flex flex-col gap-5`}>
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display sp-section font-semibold text-[var(--ink-primary)]">
-              Transfer Console
+              {showDev ? 'Transfer Console' : 'Haylou RS4 Plus'}
             </h2>
-            <span className="sp-caption font-mono-data text-[var(--ink-muted)]">
-              MTU {negotiatedMtu ?? '—'}
-            </span>
+            {showDev && (
+              <span className="sp-caption font-mono-data text-[var(--ink-muted)]">
+                MTU {negotiatedMtu ?? '—'}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-col gap-2.5 p-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)]">
@@ -573,70 +587,81 @@ export function BleView({
                 </button>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                injectNackRef.current = true;
-              }}
-              className="min-h-[40px] px-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] sp-caption font-medium flex items-center justify-center gap-1.5 hover:text-amber-300"
-            >
-              <Zap className="w-3.5 h-3.5" />
-              {t.injectNack}
-            </button>
-            <button
-              type="button"
-              onClick={handleAbort}
-              className="min-h-[40px] px-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)] text-rose-400 sp-caption font-medium flex items-center justify-center gap-1.5 hover:bg-rose-500/10"
-            >
-              <Square className="w-3.5 h-3.5" />
-              {t.abort}
-            </button>
+            {showDev && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    injectNackRef.current = true;
+                  }}
+                  className="min-h-[40px] px-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] sp-caption font-medium flex items-center justify-center gap-1.5 hover:text-amber-300"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  {t.injectNack}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAbort}
+                  className="min-h-[40px] px-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-subtle)] text-rose-400 sp-caption font-medium flex items-center justify-center gap-1.5 hover:bg-rose-500/10"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  {t.abort}
+                </button>
+              </>
+            )}
           </div>
 
           {/* Progress */}
-          <div className="flex flex-col gap-2">
-            <div className="flex justify-between sp-caption font-mono-data">
-              <span className="text-[var(--ink-secondary)]">
-                Chunks: {chunkSeq.toLocaleString()} / {totalChunks.toLocaleString()}
-              </span>
-              <span className="text-[var(--ink-primary)]">{progress}%</span>
-            </div>
-            <div className="h-2.5 rounded-full bg-[var(--surface-elevated)] overflow-hidden">
-              <div
-                className="h-full bg-[var(--accent)] transition-all duration-150"
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-            <div className="flex justify-between sp-caption text-[var(--ink-muted)] font-mono-data">
-              <span>Payload: {payloadBytes ? `${payloadBytes.length.toLocaleString()} B` : '4,096 B test'}</span>
-              <span>Retries: {retries}</span>
-            </div>
-          </div>
-
-          {/* Compact State Machine Track */}
-          <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-[var(--border-subtle)]">
-            {STATE_ORDER.map((st, idx) => {
-              const active = bleState === st;
-              const passed = activeStepIndex > idx;
-              return (
+          {(showDev || progress > 0) && (
+            <div className="flex flex-col gap-2">
+              <div className="flex justify-between sp-caption">
+                <span className="text-[var(--ink-secondary)]">
+                  {showDev ? `Chunks: ${chunkSeq.toLocaleString()} / ${totalChunks.toLocaleString()}` : connectedName || 'Transfer'}
+                </span>
+                <span className="text-[var(--ink-primary)]">{progress}%</span>
+              </div>
+              <div className="h-2.5 rounded-full bg-[var(--surface-elevated)] overflow-hidden">
                 <div
-                  key={st}
-                  className={`px-2 py-1.5 rounded-lg font-mono-data text-[10px] truncate text-center border ${
-                    active
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
-                      : passed
-                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
-                      : 'bg-[var(--surface-elevated)] border-transparent text-[var(--ink-muted)]'
-                  }`}
-                >
-                  {st}
+                  className="h-full bg-[var(--accent)] transition-all duration-150"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+              {showDev && (
+                <div className="flex justify-between sp-caption text-[var(--ink-muted)] font-mono-data">
+                  <span>Payload: {payloadBytes ? `${payloadBytes.length.toLocaleString()} B` : '4,096 B test'}</span>
+                  <span>Retries: {retries}</span>
                 </div>
-              );
-            })}
-          </div>
+              )}
+            </div>
+          )}
+
+          {/* Compact State Machine Track (Developer Mode) */}
+          {showDev && (
+            <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-[var(--border-subtle)]">
+              {STATE_ORDER.map((st, idx) => {
+                const active = bleState === st;
+                const passed = activeStepIndex > idx;
+                return (
+                  <div
+                    key={st}
+                    className={`px-2 py-1.5 rounded-lg font-mono-data text-[10px] truncate text-center border ${
+                      active
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                        : passed
+                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                        : 'bg-[var(--surface-elevated)] border-transparent text-[var(--ink-muted)]'
+                    }`}
+                  >
+                    {st}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
-        {/* Configurable Device Profile & UUIDs */}
+        {/* Configurable Device Profile & UUIDs (Developer Mode) */}
+        {showDev && (
         <section className={`${surface} adaptive-card lg:col-span-7 flex flex-col gap-4`}>
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <h2 className="font-display sp-section font-semibold text-[var(--ink-primary)]">
@@ -736,9 +761,21 @@ export function BleView({
             </div>
           </div>
         </section>
+        )}
       </div>
 
-      {/* Outgoing Packet Inspector */}
+      {!developerMode && (
+        <button
+          type="button"
+          onClick={() => setShowTech((v) => !v)}
+          className={`${surface} min-h-[42px] px-4 rounded-xl sp-caption font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] self-start`}
+        >
+          {showTech ? t.hideTechnical : t.showTechnical}
+        </button>
+      )}
+
+      {/* Outgoing Packet Inspector (Developer Mode) */}
+      {showDev && (
       <section className={`${surface} adaptive-card flex flex-col gap-3`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display sp-section font-semibold text-[var(--ink-primary)]">
@@ -810,6 +847,7 @@ export function BleView({
           )}
         </div>
       </section>
+      )}
     </div>
   );
 }

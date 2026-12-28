@@ -62,6 +62,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   language: 'en',
   darkMode: true,
   liquidGlass: true,
+  developerMode: false,
   defaultByteOrder: 'LE',
   activeProfileId: DEFAULT_DEVICE_PROFILES[0].id,
 };
