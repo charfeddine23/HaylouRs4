@@ -62,8 +62,8 @@ jobs:
 
           # 1. Read existing version from version.properties, or bootstrap from Gradle config
           if [ -f "$VERSION_FILE" ]; then
-            CODE=$(grep -E '^VERSION_CODE=' "$VERSION_FILE" | cut -d'=' -f2 | tr -d '[:space:]')
-            NAME=$(grep -E '^VERSION_NAME=' "$VERSION_FILE" | cut -d'=' -f2 | tr -d '[:space:]')
+            CODE=$(grep -oE 'VERSION_CODE=[0-9]+' "$VERSION_FILE" | cut -d'=' -f2 | head -n1 || echo "0")
+            NAME=$(grep -oE 'VERSION_NAME=[0-9]+\.[0-9]+\.[0-9]+' "$VERSION_FILE" | cut -d'=' -f2 | head -n1 || echo "1.0.0")
           elif [ -f "app/build.gradle.kts" ]; then
             CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | grep -oE '[0-9]+' | head -n1 || echo "0")
             NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' | head -n1 || echo "1.0.0")
@@ -116,10 +116,7 @@ jobs:
             APK_FILENAME="${APP_NAME}.v${NEW_NAME}.apk"
           done
 
-          cat > "$VERSION_FILE" <<EOF
-          VERSION_CODE=${NEW_CODE}
-          VERSION_NAME=${NEW_NAME}
-          EOF
+          printf 'VERSION_CODE=%s\nVERSION_NAME=%s\n' "$NEW_CODE" "$NEW_NAME" > "$VERSION_FILE"
 
           echo "version_code=${NEW_CODE}" >> "$GITHUB_OUTPUT"
           echo "version_name=${NEW_NAME}" >> "$GITHUB_OUTPUT"

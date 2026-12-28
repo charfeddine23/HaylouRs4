@@ -83,10 +83,10 @@ object WatchFaceCatalog {
         id = "haylou-rs4-plus-ls11",
         profileName = "Haylou RS4 Plus (LS11)",
         deviceFilter = "Haylou RS4 Plus",
-        // PLACEHOLDER UUIDs — verify via Android HCI snoop log (btsnoop_hci.log)
-        serviceUuid = "0000feea-0000-1000-8000-00805f9b34fb",
-        writeCharUuid = "0000fee2-0000-1000-8000-00805f9b34fb",
-        notifyCharUuid = "0000fee3-0000-1000-8000-00805f9b34fb",
+        // Realtek RTL8762 / GloryFit family defaults — auto-detected on connect or verify via btsnoop_hci.log
+        serviceUuid = "000055ff-0000-1000-8000-00805f9b34fb",
+        writeCharUuid = "000033f1-0000-1000-8000-00805f9b34fb",
+        notifyCharUuid = "000033f2-0000-1000-8000-00805f9b34fb",
         mtuSize = 247,
         headerMagicHex = "A5 5A 04 11",
         previewOffsetHex = "0x000040",

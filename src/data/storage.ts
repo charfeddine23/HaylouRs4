@@ -15,12 +15,12 @@ const KEYS = {
 export const DEFAULT_DEVICE_PROFILES: DeviceProfileEntity[] = [
   {
     id: 'haylou-rs4-plus-ls11',
-    profileName: 'Haylou RS4 Plus (LS11) — Configurable',
+    profileName: 'Haylou RS4 Plus (LS11) — GloryFit 0x55FF',
     deviceFilter: 'Haylou RS4 Plus',
-    // PLACEHOLDER UUIDs: Replace with exact Service/Characteristic UUIDs captured from Android HCI snoop log.
-    serviceUuid: '0000feea-0000-1000-8000-00805f9b34fb',
-    writeCharUuid: '0000fee2-0000-1000-8000-00805f9b34fb',
-    notifyCharUuid: '0000fee3-0000-1000-8000-00805f9b34fb',
+    // Realtek RTL8762 / GloryFit command service defaults — verify against your live GATT scan or btsnoop_hci.log.
+    serviceUuid: '000055ff-0000-1000-8000-00805f9b34fb',
+    writeCharUuid: '000033f1-0000-1000-8000-00805f9b34fb',
+    notifyCharUuid: '000033f2-0000-1000-8000-00805f9b34fb',
     mtuSize: 247,
     // PLACEHOLDER header/offset map: Replace with verified offsets from a captured LS11 watch face .bin.
     headerMagicHex: 'A5 5A 04 11',
@@ -34,15 +34,15 @@ export const DEFAULT_DEVICE_PROFILES: DeviceProfileEntity[] = [
     ackTimeoutMs: 1800,
     isVerifiedFromHci: false,
     notes:
-      'Scaffold profile. Confirm Service/Write/Notify UUIDs, MTU, and header offsets against your captured btsnoop_hci.log before real flashing.',
+      'Realtek RTL8762 / GloryFit command profile. Confirm exact UUIDs and bind bytes from your watch GATT table or btsnoop_hci.log.',
   },
   {
-    id: 'ls11-alt-ota-slot',
-    profileName: 'LS11 Alternate OTA Service (Template)',
+    id: 'ls11-gloryfit-data-56ff',
+    profileName: 'LS11 Data/Sync Service (0x56FF)',
     deviceFilter: 'LS11',
-    serviceUuid: '00000001-0000-1000-8000-00805f9b34fb',
-    writeCharUuid: '00000002-0000-1000-8000-00805f9b34fb',
-    notifyCharUuid: '00000003-0000-1000-8000-00805f9b34fb',
+    serviceUuid: '000056ff-0000-1000-8000-00805f9b34fb',
+    writeCharUuid: '000034f1-0000-1000-8000-00805f9b34fb',
+    notifyCharUuid: '000034f2-0000-1000-8000-00805f9b34fb',
     mtuSize: 185,
     headerMagicHex: 'AA 55 11 00',
     previewOffsetHex: '0x000080',
@@ -54,7 +54,7 @@ export const DEFAULT_DEVICE_PROFILES: DeviceProfileEntity[] = [
     maxRetries: 4,
     ackTimeoutMs: 2200,
     isVerifiedFromHci: false,
-    notes: 'Secondary scaffold for devices exposing custom vendor OTA service handles.',
+    notes: 'Secondary GloryFit data/sync pipeline channel (0x56FF: 34F1 write / 34F2 notify).',
   },
 ];
 

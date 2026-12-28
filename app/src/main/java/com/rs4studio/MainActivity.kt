@@ -134,22 +134,55 @@ private fun composeWatchFaceBitmap(
 ): Bitmap {
     val bmp = Bitmap.createBitmap(BinaryExporter.WATCH_WIDTH, BinaryExporter.WATCH_HEIGHT, Bitmap.Config.ARGB_8888)
     val c = AndroidCanvas(bmp)
-    c.drawColor(AndroidColor.BLACK)
+    val w = BinaryExporter.WATCH_WIDTH.toFloat()
+    val h = BinaryExporter.WATCH_HEIGHT.toFloat()
+    c.drawColor(AndroidColor.rgb(6, 9, 15))
+
+    val accentInt = accent.toArgb()
+    val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentInt
+        style = Paint.Style.STROKE
+        strokeWidth = 10f
+        alpha = 180
+    }
+    c.drawCircle(w / 2f, h / 2f, 156f, ringPaint)
+
+    val subtlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        alpha = 55
+    }
+    c.drawRoundRect(22f, 22f, w - 22f, h - 22f, 56f, 56f, subtlePaint)
+
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = accent.toArgb()
+        color = accentInt
         textAlign = Paint.Align.CENTER
         textSize = 24f
     }
-    c.drawText(dateLabel, BinaryExporter.WATCH_WIDTH / 2f, 110f, paint)
+    c.drawText(dateLabel, w / 2f, 128f, paint)
     paint.color = AndroidColor.WHITE
-    paint.textSize = 96f
+    paint.textSize = 98f
     paint.isFakeBoldText = true
     val timeText = "%02d:%02d".format(hour24, minute)
-    c.drawText(timeText, BinaryExporter.WATCH_WIDTH / 2f, 240f, paint)
-    paint.color = accent.toArgb()
-    paint.textSize = 26f
+    c.drawText(timeText, w / 2f, 250f, paint)
+
+    val barBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        alpha = 40
+    }
+    c.drawRoundRect(92f, 294f, w - 92f, 304f, 6f, 6f, barBg)
+    val barFg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentInt }
+    val fillW = ((w - 184f) * (battery / 100f)).coerceIn(8f, w - 184f)
+    c.drawRoundRect(92f, 294f, 92f + fillW, 304f, 6f, 6f, barFg)
+
+    paint.color = accentInt
+    paint.textSize = 24f
     paint.isFakeBoldText = false
-    c.drawText("$battery%   $hr BPM   ${face.name}", BinaryExporter.WATCH_WIDTH / 2f, 340f, paint)
+    c.drawText("$battery%   $hr BPM", w / 2f, 344f, paint)
+    paint.color = AndroidColor.LTGRAY
+    paint.textSize = 18f
+    c.drawText(face.name, w / 2f, 380f, paint)
     return bmp
 }
 
@@ -553,6 +586,9 @@ private fun EditorScreen(
 ) {
     val spec = LocalAdaptiveSpec.current
     var savedFlash by remember { mutableStateOf(false) }
+    LaunchedEffect(face.id, accent, fontWeightStep, is24Hour, aodMode) {
+        savedFlash = false
+    }
     val swatches = listOf(
         Color(0xFF38BDF8), Color(0xFF34D399), Color(0xFFF59E0B),
         Color(0xFFFB7185), Color(0xFFA78BFA), Color(0xFFE2E8F0)
@@ -919,11 +955,14 @@ private fun BleConsoleScreen(
     val lastErrorCode by uploader.lastErrorCode.collectAsState()
     val lastErrorMessage by uploader.lastErrorMessage.collectAsState()
     val lastQrSummary by uploader.lastQrSummary.collectAsState()
+    val detectedWriteUuid by uploader.detectedWriteUuid.collectAsState()
+    val detectedNotifyUuid by uploader.detectedNotifyUuid.collectAsState()
     val logs by uploader.logs.collectAsState()
 
     var haylouOnly by remember { mutableStateOf(false) }
     var serviceUuid by remember { mutableStateOf(uploader.profile.serviceUuid) }
     var manualQrInput by remember { mutableStateOf("") }
+    var rawHexInput by remember { mutableStateOf("") }
     var permissionNotice by remember { mutableStateOf<String?>(null) }
 
     val requiredPermissions = remember {
@@ -1198,21 +1237,26 @@ private fun BleConsoleScreen(
             }
 
             if (connectedLabel != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
                         onClick = { uploader.discoverServicesNow() },
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                    ) { Text("Refresh GATT", fontSize = 10.sp, maxLines = 1) }
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                    ) { Text("GATT", fontSize = 10.sp, maxLines = 1) }
+                    OutlinedButton(
+                        onClick = { uploader.enableNotifications() },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                    ) { Text("Notify", fontSize = 10.sp, maxLines = 1) }
                     OutlinedButton(
                         onClick = { uploader.requestMtuSafe() },
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
                     ) { Text("MTU", fontSize = 10.sp, maxLines = 1) }
                     OutlinedButton(
                         onClick = { uploader.requestBond() },
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
                     ) { Text(s.pairWatch, fontSize = 10.sp, maxLines = 1) }
                 }
             }
@@ -1312,10 +1356,44 @@ private fun BleConsoleScreen(
         ) {
             OutlinedTextField(
                 value = serviceUuid,
-                onValueChange = { serviceUuid = it },
+                onValueChange = {
+                    serviceUuid = it
+                    uploader.profile = uploader.profile.copy(serviceUuid = it.trim())
+                },
                 label = { Text("Service UUID") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            if (detectedWriteUuid != null || detectedNotifyUuid != null) {
+                Text(
+                    text = "W: ${detectedWriteUuid ?: "—"} | N: ${detectedNotifyUuid ?: "—"}",
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = Color(0xFF16C98D),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (connectedLabel != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = rawHexInput,
+                        onValueChange = { rawHexInput = it },
+                        label = { Text("Send Raw Hex (test)") },
+                        placeholder = { Text("A5 5A 01", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { uploader.sendRawHex(rawHexInput) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16C98D), contentColor = Color(0xFF05070B))
+                    ) { Text("TX", fontWeight = FontWeight.Bold) }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { uploader.runDryRun(BinaryExporter.PAYLOAD_SIZE) },

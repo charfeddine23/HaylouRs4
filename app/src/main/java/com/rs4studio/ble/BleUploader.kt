@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
@@ -71,6 +72,8 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
     private val scanner: BluetoothLeScanner? get() = adapter?.bluetoothLeScanner
 
     private var activeGatt: BluetoothGatt? = null
+    private var detectedWriteChar: BluetoothGattCharacteristic? = null
+    private var detectedNotifyChar: BluetoothGattCharacteristic? = null
     private var targetDevice: DiscoveredDevice? = null
     private var userRequestedDisconnect = false
     private var retryAttempt = 0
@@ -106,8 +109,16 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
     private val _lastQrSummary = MutableStateFlow<String?>(null)
     val lastQrSummary: StateFlow<String?> = _lastQrSummary
 
+    private val _detectedWriteUuid = MutableStateFlow<String?>(null)
+    val detectedWriteUuid: StateFlow<String?> = _detectedWriteUuid
+
+    private val _detectedNotifyUuid = MutableStateFlow<String?>(null)
+    val detectedNotifyUuid: StateFlow<String?> = _detectedNotifyUuid
+
     private val _logs = MutableStateFlow<List<PacketFrameLog>>(emptyList())
     val logs: StateFlow<List<PacketFrameLog>> = _logs
+
+    private val cccdUuid: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
     val serviceUuid: UUID get() = UUID.fromString(profile.serviceUuid)
     val writeUuid: UUID get() = UUID.fromString(profile.writeCharUuid)
@@ -218,15 +229,12 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
                 device = remote
             )
             upsertDevice(entry)
-            _lastQrSummary.value = "QR paired target: $resolvedName ($normalized)"
+            _lastQrSummary.value = "QR target: $resolvedName ($normalized)"
             log("SYS", "QR", 0, "Linking directly via QR MAC $normalized")
+            // Do NOT invoke createBond() simultaneously with connectGatt() — that causes Android status=133/22 races.
+            // Use the explicit Pair (Bond) button only after GATT services are discovered if desired.
             if (initiateBond && !bonded) {
-                try {
-                    remote.createBond()
-                    log("SYS", "BOND", 0, "Requested Android pairing/bond for $normalized")
-                } catch (_: Exception) {
-                    // Proceed to GATT connection anyway
-                }
+                log("SYS", "INFO", 0, "Tip: connect first, then tap Pair (Bond) or Enable Notify once GATT discovers.")
             }
             connect(entry)
             true
@@ -248,7 +256,7 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
         log("SYS", "QR", 0, "Decoded QR: ${parsed.rawPayload.take(96)}")
         val mac = parsed.macAddress
         return if (mac != null) {
-            connectByMac(mac, parsed.displayName, initiateBond = true)
+            connectByMac(mac, parsed.displayName, initiateBond = false)
         } else {
             val hint = parsed.hintToken ?: parsed.rawPayload.take(18)
             _lastQrSummary.value = "No MAC found in QR ($hint). Scanning nearby Haylou watches…"
@@ -589,6 +597,10 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
             cancelScheduledWork()
             val prev = activeGatt
             activeGatt = null
+            detectedWriteChar = null
+            detectedNotifyChar = null
+            _detectedWriteUuid.value = null
+            _detectedNotifyUuid.value = null
             _connectedDeviceLabel.value = null
             _negotiatedMtu.value = null
             _discoveredServices.value = emptyList()
@@ -652,6 +664,86 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
     }
 
     @SuppressLint("MissingPermission")
+    fun enableNotifications() {
+        runOnMain {
+            val gatt = activeGatt ?: run {
+                log("SYS", "NOTIFY", 0, "Connect to a watch first before enabling notifications.")
+                return@runOnMain
+            }
+            val ch = detectedNotifyChar ?: run {
+                log("SYS", "NOTIFY", 0, "No Notify characteristic detected yet — refresh GATT first.")
+                return@runOnMain
+            }
+            try {
+                val localOk = gatt.setCharacteristicNotification(ch, true)
+                val desc = ch.getDescriptor(cccdUuid)
+                if (desc != null) {
+                    val value = if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    } else {
+                        BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        gatt.writeDescriptor(desc, value)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        desc.value = value
+                        @Suppress("DEPRECATION")
+                        gatt.writeDescriptor(desc)
+                    }
+                    log("SYS", "NOTIFY", 0, "CCCD enabled on ${ch.uuid} (local=$localOk)")
+                } else {
+                    log("SYS", "NOTIFY", 0, "Local notify set=$localOk on ${ch.uuid} (no 0x2902 descriptor)")
+                }
+            } catch (e: Exception) {
+                log("SYS", "NOTIFY", 0, "Notify enable failed: ${e.message}")
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun sendRawHex(hexInput: String) {
+        runOnMain {
+            val gatt = activeGatt ?: run {
+                log("SYS", "TX", 0, "Not connected — connect to the watch first.")
+                return@runOnMain
+            }
+            val ch = detectedWriteChar ?: run {
+                log("SYS", "TX", 0, "No Write characteristic detected — tap Refresh GATT first.")
+                return@runOnMain
+            }
+            val clean = hexInput.replace(Regex("[^0-9A-Fa-f]"), "")
+            if (clean.isEmpty() || clean.length % 2 != 0) {
+                log("SYS", "TX", 0, "Enter valid even-length hex bytes (e.g. A5 5A 01).")
+                return@runOnMain
+            }
+            val bytes = ByteArray(clean.length / 2) { i ->
+                clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+            val writeType = if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            } else {
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            }
+            try {
+                val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    gatt.writeCharacteristic(ch, bytes, writeType) == 0
+                } else {
+                    @Suppress("DEPRECATION")
+                    ch.writeType = writeType
+                    @Suppress("DEPRECATION")
+                    ch.value = bytes
+                    @Suppress("DEPRECATION")
+                    gatt.writeCharacteristic(ch)
+                }
+                log("TX", if (ok) "RAW" else "ERR", 0, "${bytes.toHexPreview(20)} -> ${ch.uuid.toString().take(8)}")
+            } catch (e: Exception) {
+                log("SYS", "TX_ERR", 0, "Write failed: ${e.message}")
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             runOnMain {
@@ -697,6 +789,10 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
                     if (wasSameHandle) activeGatt = null
                     closeGattHandle(gatt)
 
+                    detectedWriteChar = null
+                    detectedNotifyChar = null
+                    _detectedWriteUuid.value = null
+                    _detectedNotifyUuid.value = null
                     _connectedDeviceLabel.value = null
                     _negotiatedMtu.value = null
                     _discoveredServices.value = emptyList()
@@ -739,21 +835,60 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
                     return@runOnMain
                 }
                 val found = mutableListOf<String>()
-                gatt.services.forEach { svc ->
-                    found.add("SVC ${svc.uuid}")
+                var pickedWrite: BluetoothGattCharacteristic? = null
+                var pickedNotify: BluetoothGattCharacteristic? = null
+
+                // Prioritize known Realtek RTL8762 / GloryFit / custom vendor UUIDs, otherwise first W+N pair
+                val preferredPrefixes = listOf(
+                    profile.serviceUuid.lowercase(),
+                    "000055ff",
+                    "000056ff",
+                    "0000feea",
+                    "6e400001"
+                )
+                val sortedServices = gatt.services.sortedBy { svc ->
+                    val u = svc.uuid.toString().lowercase()
+                    val idx = preferredPrefixes.indexOfFirst { p -> u.startsWith(p.take(8)) }
+                    if (idx >= 0) idx else 100
+                }
+
+                sortedServices.forEach { svc ->
+                    val svcUuidStr = svc.uuid.toString()
+                    val isStandard = svcUuidStr.startsWith("00001800", true) ||
+                        svcUuidStr.startsWith("00001801", true) ||
+                        svcUuidStr.startsWith("0000180a", true)
+                    found.add("SVC $svcUuidStr")
                     svc.characteristics.forEach { ch ->
                         val props = mutableListOf<String>()
+                        val canWrite = (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+                        val canWnr = (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                        val canNotify = (ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                        val canIndicate = (ch.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
                         if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_READ) != 0) props.add("R")
-                        if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) props.add("W")
-                        if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) props.add("WNR")
-                        if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) props.add("N")
-                        if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) props.add("I")
+                        if (canWrite) props.add("W")
+                        if (canWnr) props.add("WNR")
+                        if (canNotify) props.add("N")
+                        if (canIndicate) props.add("I")
                         val flag = if (props.isEmpty()) "" else " [${props.joinToString(",")}]"
                         found.add("  CHAR ${ch.uuid}$flag")
+
+                        if (!isStandard) {
+                            if (pickedWrite == null && (canWrite || canWnr)) pickedWrite = ch
+                            if (pickedNotify == null && (canNotify || canIndicate)) pickedNotify = ch
+                        }
                     }
                 }
+                detectedWriteChar = pickedWrite
+                detectedNotifyChar = pickedNotify
+                _detectedWriteUuid.value = pickedWrite?.uuid?.toString()
+                _detectedNotifyUuid.value = pickedNotify?.uuid?.toString()
                 _discoveredServices.value = found
-                log("SYS", "GATT", 0, "Discovered ${gatt.services.size} GATT services. Connection kept open (MTU left default to prevent watch drop).")
+                log(
+                    "SYS",
+                    "GATT",
+                    0,
+                    "Found ${gatt.services.size} services | W=${pickedWrite?.uuid?.toString()?.take(8) ?: "none"} N=${pickedNotify?.uuid?.toString()?.take(8) ?: "none"}"
+                )
             }
         }
 
