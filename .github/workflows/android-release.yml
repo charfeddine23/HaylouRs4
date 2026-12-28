@@ -135,19 +135,33 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          MISSING=()
           for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -z "${!var:-}" ]; then
-              echo "::error::Missing required GitHub Secret: $var. Same persistent keystore is mandatory for in-place app updates."
-              exit 1
+              MISSING+=("$var")
             fi
           done
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Secrets: ${MISSING[*]}. Add them under Repository Settings -> Secrets and variables -> Actions. The same persistent keystore is required so future APKs update in-place without uninstalling."
+            exit 1
+          fi
           mkdir -p "$(dirname "$KEYSTORE_PATH")"
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-          test -s "$KEYSTORE_PATH"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded keystore is empty. Verify KEYSTORE_BASE64 was generated with: base64 -w 0 app/release.jks"
+            exit 1
+          fi
           echo "Keystore decoded to $KEYSTORE_PATH"
 
-      - name: Grant execute permission for Gradle wrapper
-        run: chmod +x ./gradlew
+      - name: Verify Gradle wrapper and grant execute permission
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f ./gradlew ]; then
+            echo "::error::./gradlew not found in repository root. Copy your Android Gradle project files (gradlew, settings.gradle.kts, app/) into the repository before running this release workflow."
+            exit 1
+          fi
+          chmod +x ./gradlew
 
       - name: Build and sign Release APK
         shell: bash
@@ -241,7 +255,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Clean up old GitHub Actions workflow runs (keep current run only)
-        if: always()
+        if: success()
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
