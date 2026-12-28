@@ -1,0 +1,259 @@
+name: Android Release CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Semantic version bump type"
+        required: false
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_NAME: RS4_Studio
+  JAVA_VERSION: "17"
+  KEYSTORE_PATH: app/release.jks
+  VERSION_FILE: version.properties
+
+jobs:
+  build-and-release:
+    name: Build, Sign & Publish Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Temurin JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Gradle with caching
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Auto-increment version (versionCode + versionName)
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 1. Read existing version from version.properties, or bootstrap from Gradle config
+          if [ -f "$VERSION_FILE" ]; then
+            CODE=$(grep -E '^VERSION_CODE=' "$VERSION_FILE" | cut -d'=' -f2 | tr -d '[:space:]')
+            NAME=$(grep -E '^VERSION_NAME=' "$VERSION_FILE" | cut -d'=' -f2 | tr -d '[:space:]')
+          elif [ -f "app/build.gradle.kts" ]; then
+            CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | grep -oE '[0-9]+' | head -n1 || echo "0")
+            NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' | head -n1 || echo "1.0.0")
+          elif [ -f "app/build.gradle" ]; then
+            CODE=$(grep -oE 'versionCode\s+[0-9]+' app/build.gradle | grep -oE '[0-9]+' | head -n1 || echo "0")
+            NAME=$(grep -oE 'versionName\s+"[^"]+"' app/build.gradle | sed -E 's/.*"([^"]+)".*/\1/' | head -n1 || echo "1.0.0")
+          else
+            CODE="0"
+            NAME="1.0.0"
+          fi
+
+          CODE=${CODE:-0}
+          NAME=${NAME:-1.0.0}
+
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$NAME"
+          MAJOR=${MAJOR:-1}
+          MINOR=${MINOR:-0}
+          PATCH=${PATCH:-0}
+
+          # Determine bump level from manual input or commit message ([major] / [minor])
+          COMMIT_MSG=$(git log -1 --pretty=%B || true)
+          BUMP="${{ github.event.inputs.bump }}"
+          if [ -z "$BUMP" ]; then
+            if echo "$COMMIT_MSG" | grep -qi '\[major\]'; then
+              BUMP="major"
+            elif echo "$COMMIT_MSG" | grep -qi '\[minor\]'; then
+              BUMP="minor"
+            else
+              BUMP="patch"
+            fi
+          fi
+
+          case "$BUMP" in
+            major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+            minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+            *)     PATCH=$((PATCH + 1)) ;;
+          esac
+
+          NEW_CODE=$((CODE + 1))
+          NEW_NAME="${MAJOR}.${MINOR}.${PATCH}"
+          TAG="v${NEW_NAME}"
+          APK_FILENAME="${APP_NAME}.v${NEW_NAME}.apk"
+
+          # Prevent duplicate tags if tag already exists
+          while git rev-parse "$TAG" >/dev/null 2>&1; do
+            PATCH=$((PATCH + 1))
+            NEW_CODE=$((NEW_CODE + 1))
+            NEW_NAME="${MAJOR}.${MINOR}.${PATCH}"
+            TAG="v${NEW_NAME}"
+            APK_FILENAME="${APP_NAME}.v${NEW_NAME}.apk"
+          done
+
+          cat > "$VERSION_FILE" <<EOF
+          VERSION_CODE=${NEW_CODE}
+          VERSION_NAME=${NEW_NAME}
+          EOF
+
+          echo "version_code=${NEW_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${NEW_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_filename=${APK_FILENAME}" >> "$GITHUB_OUTPUT"
+          echo "Prepared release: ${TAG} (versionCode=${NEW_CODE}) -> ${APK_FILENAME}"
+
+      - name: Verify signing secrets and decode persistent Keystore
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Missing required GitHub Secret: $var. Same persistent keystore is mandatory for in-place app updates."
+              exit 1
+            fi
+          done
+          mkdir -p "$(dirname "$KEYSTORE_PATH")"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          echo "Keystore decoded to $KEYSTORE_PATH"
+
+      - name: Grant execute permission for Gradle wrapper
+        run: chmod +x ./gradlew
+
+      - name: Build and sign Release APK
+        shell: bash
+        env:
+          ANDROID_SIGNING_STORE_FILE: ${{ github.workspace }}/${{ env.KEYSTORE_PATH }}
+          ANDROID_SIGNING_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          ./gradlew assembleRelease \
+            -PVERSION_CODE="$VERSION_CODE" \
+            -PVERSION_NAME="$VERSION_NAME" \
+            -PKEYSTORE_FILE="$ANDROID_SIGNING_STORE_FILE" \
+            -PKEYSTORE_PASSWORD="$ANDROID_SIGNING_STORE_PASSWORD" \
+            -PKEY_ALIAS="$ANDROID_SIGNING_KEY_ALIAS" \
+            -PKEY_PASSWORD="$ANDROID_SIGNING_KEY_PASSWORD" \
+            --no-daemon
+
+      - name: Rename signed APK to [app_name].vx.x.x.apk
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$SOURCE_APK" ]; then
+            echo "::error::No release APK found under app/build/outputs/apk/release"
+            exit 1
+          fi
+          DEST_DIR="dist"
+          mkdir -p "$DEST_DIR"
+          DEST_APK="${DEST_DIR}/${{ steps.version.outputs.apk_filename }}"
+          cp "$SOURCE_APK" "$DEST_APK"
+          SHA256=$(sha256sum "$DEST_APK" | awk '{print $1}')
+          echo "apk_path=${DEST_APK}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "Renamed ${SOURCE_APK} -> ${DEST_APK} (SHA-256: ${SHA256})"
+
+      - name: Commit bumped version.properties [skip ci]
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$VERSION_FILE"
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): bump version to ${{ steps.version.outputs.tag }} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Delete previous GitHub Releases and old tags (keep latest only)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          CURRENT_TAG="${{ steps.version.outputs.tag }}"
+          OLD_RELEASES=$(gh api "repos/${{ github.repository }}/releases" --paginate --jq '.[].id')
+          for REL_ID in $OLD_RELEASES; do
+            echo "Deleting old release ID: $REL_ID"
+            gh api --method DELETE "repos/${{ github.repository }}/releases/${REL_ID}" || true
+          done
+          OLD_TAGS=$(gh api "repos/${{ github.repository }}/tags" --paginate --jq '.[].name')
+          for TAG_NAME in $OLD_TAGS; do
+            if [ "$TAG_NAME" != "$CURRENT_TAG" ]; then
+              echo "Deleting old tag: $TAG_NAME"
+              gh api --method DELETE "repos/${{ github.repository }}/git/refs/tags/${TAG_NAME}" || true
+            fi
+          done
+
+      - name: Publish latest GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "${{ env.APP_NAME }} ${{ steps.version.outputs.tag }}"
+          body: |
+            Automated signed release build for **${{ env.APP_NAME }}**.
+
+            - **Version:** `${{ steps.version.outputs.version_name }}` (versionCode `${{ steps.version.outputs.version_code }}`)
+            - **Artifact:** `${{ steps.version.outputs.apk_filename }}`
+            - **SHA-256:** `${{ steps.apk.outputs.sha256 }}`
+            - **In-place Update:** Signed with the persistent release keystore and monotonic `versionCode`, preserving `applicationId` and local Room database data.
+          files: ${{ steps.apk.outputs.apk_path }}
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Clean up old GitHub Actions workflow runs (keep current run only)
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          CURRENT_RUN="${{ github.run_id }}"
+          OLD_RUNS=$(gh api "repos/${{ github.repository }}/actions/runs?per_page=100" --jq ".workflow_runs[] | select(.id != ${CURRENT_RUN}) | .id")
+          for RUN_ID in $OLD_RUNS; do
+            echo "Deleting old workflow run: $RUN_ID"
+            gh api --method DELETE "repos/${{ github.repository }}/actions/runs/${RUN_ID}" || true
+          done
+
+      - name: Securely wipe decoded Keystore from runner
+        if: always()
+        run: rm -f "$KEYSTORE_PATH"

@@ -1,0 +1,6 @@
+{
+  "name": "RS4 Studio",
+  "description": "Watch face studio, RGB565 binary patcher, and BLE uploader workbench for the Haylou RS4 Plus (LS11) smartwatch.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
