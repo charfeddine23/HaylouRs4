@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Binary,
   Bluetooth,
+  Home,
   LayoutGrid,
   Menu,
   Settings,
@@ -24,6 +25,7 @@ import {
   getTemplateById,
 } from './data/watchFaceCatalog';
 import { DEFAULT_DEVICE_PROFILES, DEFAULT_SETTINGS, StudioDb } from './data/storage';
+import { HomeView } from './components/HomeView';
 import { GalleryView } from './components/GalleryView';
 import { EditorView } from './components/EditorView';
 import { PatcherView } from './components/PatcherView';
@@ -38,7 +40,7 @@ export default function App() {
   );
   const [profiles, setProfiles] = useState<DeviceProfileEntity[]>(() => StudioDb.getProfiles());
 
-  const [activeTab, setActiveTab] = useState<NavTab>('gallery');
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [menuOpen, setMenuOpen] = useState(false);
 
   const [activeTemplateId, setActiveTemplateId] = useState<string>(WATCH_FACE_TEMPLATES[0].id);
@@ -121,6 +123,7 @@ export default function App() {
   const navGlass = settings.liquidGlass ? 'liquid-glass' : 'surface-solid';
 
   const navItems: { id: NavTab; label: string; Icon: typeof LayoutGrid }[] = [
+    { id: 'home', label: t.navHome, Icon: Home },
     { id: 'gallery', label: t.navGallery, Icon: LayoutGrid },
     { id: 'editor', label: t.navEditor, Icon: Sliders },
     { id: 'patcher', label: t.navPatcher, Icon: Binary },
@@ -146,7 +149,7 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('gallery')}
+            onClick={() => setActiveTab('home')}
             className="font-display font-bold text-base sm:text-lg tracking-tight text-[var(--ink-primary)] whitespace-nowrap shrink-0"
           >
             {t.brand}
@@ -250,6 +253,19 @@ export default function App() {
         dir={isArabic ? 'rtl' : 'ltr'}
         className={`flex-1 pb-24 md:pb-10 ${isArabic ? 'arabic-font' : ''}`}
       >
+        {activeTab === 'home' && (
+          <HomeView
+            t={t}
+            nowDate={nowDate}
+            liquidGlass={settings.liquidGlass}
+            activeTemplate={activeTemplate}
+            activeConfig={activeConfig}
+            savedCount={savedFaces.length}
+            exportCount={exportHistory.length}
+            onNavigate={setActiveTab}
+            onSelectTemplate={handleSelectTemplate}
+          />
+        )}
         {activeTab === 'gallery' && (
           <GalleryView
             t={t}
@@ -316,7 +332,7 @@ export default function App() {
       <nav
         dir="ltr"
         aria-label="Mobile bottom navigation"
-        className={`${navGlass} md:hidden fixed bottom-0 left-0 right-0 z-40 grid grid-cols-4 h-16 pb-safe border-x-0 border-b-0`}
+        className={`${navGlass} md:hidden fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 h-16 pb-safe border-x-0 border-b-0`}
       >
         {navItems.map(({ id, label, Icon }) => {
           const active = activeTab === id;

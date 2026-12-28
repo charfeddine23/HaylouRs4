@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
@@ -95,6 +96,7 @@ import com.rs4studio.data.Rs4StudioDatabase
 import com.rs4studio.data.SavedFaceEntity
 import com.rs4studio.data.WatchFaceCatalog
 import com.rs4studio.data.WatchFaceTemplate
+import com.rs4studio.ui.HomeDashboardScreen
 import com.rs4studio.ui.StudioStrings
 import com.rs4studio.ui.WatchFaceArtwork
 import com.rs4studio.ui.stringsFor
@@ -109,7 +111,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-enum class StudioTab { GALLERY, EDITOR, PATCHER, BLE, SETTINGS }
+enum class StudioTab { HOME, GALLERY, EDITOR, PATCHER, BLE, SETTINGS }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -159,7 +161,7 @@ private fun Rs4StudioApp() {
     var darkMode by remember { mutableStateOf(true) }
     var liquidGlassEnabled by remember { mutableStateOf(true) }
     var appLanguage by remember { mutableStateOf("en") } // en / fr / ar
-    var activeTab by remember { mutableStateOf(StudioTab.GALLERY) }
+    var activeTab by remember { mutableStateOf(StudioTab.HOME) }
     var selectedFace by remember { mutableStateOf(WatchFaceCatalog.all.first()) }
     var accentColor by remember { mutableStateOf(selectedFace.accent) }
     var batteryPct by remember { mutableFloatStateOf(84f) }
@@ -188,6 +190,7 @@ private fun Rs4StudioApp() {
     }
 
     val uploader = remember { BleUploader(context.applicationContext, WatchFaceCatalog.defaultProfile) }
+    val connectedDeviceLabel by uploader.connectedDeviceLabel.collectAsState()
     DisposableEffect(Unit) { onDispose { uploader.stopScan() } }
 
     val s = stringsFor(appLanguage)
@@ -225,7 +228,7 @@ private fun Rs4StudioApp() {
                                 Icon(
                                     imageVector = Icons.Default.Settings,
                                     contentDescription = "Settings",
-                                    tint = if (activeTab == StudioTab.SETTINGS) Color(0xFF38BDF8)
+                                    tint = if (activeTab == StudioTab.SETTINGS) Color(0xFF2D7BFF)
                                     else MaterialTheme.colorScheme.onBackground
                                 )
                             }
@@ -239,6 +242,7 @@ private fun Rs4StudioApp() {
                             containerColor = if (darkMode) Color(0xCC0A0E16) else Color(0xDDFFFFFF)
                         ) {
                             val items = listOf(
+                                Triple(StudioTab.HOME, Icons.Default.Home, s.navHome),
                                 Triple(StudioTab.GALLERY, Icons.Default.GridView, s.navGallery),
                                 Triple(StudioTab.EDITOR, Icons.Default.Tune, s.navEditor),
                                 Triple(StudioTab.PATCHER, Icons.Default.Memory, s.navPatcher),
@@ -249,7 +253,7 @@ private fun Rs4StudioApp() {
                                     selected = activeTab == tab,
                                     onClick = { activeTab = tab },
                                     icon = { Icon(icon, contentDescription = label) },
-                                    label = { Text(label, maxLines = 1) }
+                                    label = { Text(label, maxLines = 1, fontSize = 10.sp, overflow = TextOverflow.Ellipsis) }
                                 )
                             }
                         }
@@ -263,6 +267,32 @@ private fun Rs4StudioApp() {
                             .padding(innerPadding)
                     ) {
                         when (activeTab) {
+                            StudioTab.HOME -> HomeDashboardScreen(
+                                s = s,
+                                activeFace = selectedFace,
+                                activeAccent = accentColor,
+                                hour24 = hour24,
+                                minute = minute,
+                                second = second,
+                                dateLabel = dateLabel,
+                                battery = batteryPct.toInt(),
+                                steps = stepsCount.toInt(),
+                                heartRate = heartRate.toInt(),
+                                connectedDevice = connectedDeviceLabel,
+                                savedCount = savedFaces.size,
+                                exportCount = exportHistory.size,
+                                darkMode = darkMode,
+                                glass = liquidGlassEnabled,
+                                onOpenDials = { activeTab = StudioTab.GALLERY },
+                                onOpenEditor = { activeTab = StudioTab.EDITOR },
+                                onOpenBle = { activeTab = StudioTab.BLE },
+                                onOpenPatcher = { activeTab = StudioTab.PATCHER },
+                                onPickFeatured = {
+                                    selectedFace = it
+                                    accentColor = it.accent
+                                    activeTab = StudioTab.EDITOR
+                                }
+                            )
                             StudioTab.GALLERY -> GalleryScreen(
                                 s = s,
                                 darkMode = darkMode,
@@ -397,7 +427,7 @@ private fun GalleryScreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "${s.savedFaces}: ${savedFaces.size}",
-                color = Color(0xFF38BDF8),
+                color = Color(0xFF2D7BFF),
                 fontSize = spec.captionSp,
                 fontWeight = FontWeight.Medium
             )
@@ -476,13 +506,13 @@ private fun FilterTab(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0xFF38BDF8) else Color(0x2894A3B8))
+            .background(if (selected) Color(0xFF2D7BFF) else Color(0x2894A3B8))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
     ) {
         Text(
             text = label,
-            color = if (selected) Color(0xFF05070B) else MaterialTheme.colorScheme.onBackground,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onBackground,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1
@@ -624,7 +654,7 @@ private fun EditorScreen(
                 }
                 Button(
                     onClick = onExport,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF05070B)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D7BFF), contentColor = Color.White),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(s.goToExport, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -772,7 +802,7 @@ private fun PatcherScreen(
                 text = "SHA-256: ${sha.take(28)}…",
                 fontFamily = FontFamily.Monospace,
                 fontSize = spec.captionSp,
-                color = Color(0xFF38BDF8)
+                color = Color(0xFF2D7BFF)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
@@ -795,7 +825,7 @@ private fun PatcherScreen(
                         pendingSaveBytes = BinaryExporter.bitmapToRgb565(bmp, endian)
                         createFileLauncher.launch("${face.id}_rgb565.bin")
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF05070B)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D7BFF), contentColor = Color.White),
                     modifier = Modifier.weight(1f)
                 ) { Text(s.exportRgb565, fontWeight = FontWeight.SemiBold, maxLines = 1) }
                 Button(
@@ -812,7 +842,7 @@ private fun PatcherScreen(
                             statusMsg = "Template is too small for offset 0x40 + ${payload.size} bytes."
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34D399), contentColor = Color(0xFF05070B)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16C98D), contentColor = Color(0xFF05070B)),
                     modifier = Modifier.weight(1f)
                 ) { Text(s.patchTemplate, fontWeight = FontWeight.SemiBold, maxLines = 1) }
             }
@@ -883,6 +913,8 @@ private fun BleConsoleScreen(
     val connectedLabel by uploader.connectedDeviceLabel.collectAsState()
     val discoveredServices by uploader.discoveredServices.collectAsState()
     val negotiatedMtu by uploader.negotiatedMtu.collectAsState()
+    val lastErrorCode by uploader.lastErrorCode.collectAsState()
+    val lastErrorMessage by uploader.lastErrorMessage.collectAsState()
     val logs by uploader.logs.collectAsState()
 
     var haylouOnly by remember { mutableStateOf(false) }
@@ -895,6 +927,13 @@ private fun BleConsoleScreen(
         } else {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
+    }
+
+    LaunchedEffect(Unit) {
+        val hasAll = requiredPermissions.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+        if (hasAll) uploader.loadKnownDevices()
     }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -961,7 +1000,7 @@ private fun BleConsoleScreen(
                         else -> Icons.Default.Bluetooth
                     },
                     contentDescription = null,
-                    tint = if (connectedLabel != null) Color(0xFF34D399) else Color(0xFF38BDF8)
+                    tint = if (connectedLabel != null) Color(0xFF16C98D) else Color(0xFF2D7BFF)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -973,30 +1012,73 @@ private fun BleConsoleScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "MTU: ${negotiatedMtu ?: "—"} · ${devices.size}",
+                        text = "MTU: ${negotiatedMtu ?: "default (23)"} · Devices: ${devices.size}",
                         fontSize = spec.captionSp,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f)
                     )
                 }
-                if (isScanning) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF38BDF8))
+                if (isScanning) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF2D7BFF))
             }
 
             if (permissionNotice != null) {
                 Text(permissionNotice!!, fontSize = spec.captionSp, color = Color(0xFFFBBF24))
             }
 
+            if (lastErrorMessage != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x22FF5B4D))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = lastErrorMessage!!,
+                        fontSize = spec.captionSp,
+                        color = Color(0xFFFF7A6D),
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (lastErrorCode == 19 || lastErrorCode == 133 || lastErrorCode == 22) {
+                        OutlinedButton(
+                            onClick = {
+                                try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Exception) {}
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("Bluetooth Settings", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { if (isScanning) uploader.stopScan() else startBleScan() },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isScanning) Color(0xFFFB7185) else Color(0xFF38BDF8),
-                        contentColor = Color(0xFF05070B)
+                        containerColor = if (isScanning) Color(0xFFFF5B4D) else Color(0xFF2D7BFF),
+                        contentColor = Color.White
                     ),
                     modifier = Modifier.weight(1f)
                 ) { Text(if (isScanning) s.stopScan else s.scanWatch, fontWeight = FontWeight.SemiBold) }
                 if (connectedLabel != null) {
                     OutlinedButton(onClick = { uploader.disconnect() }) { Text(s.disconnect) }
+                }
+            }
+
+            if (connectedLabel != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { uploader.discoverServicesNow() },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) { Text("Refresh GATT", fontSize = 11.sp, maxLines = 1) }
+                    OutlinedButton(
+                        onClick = { uploader.requestMtuSafe() },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) { Text("Negotiate MTU", fontSize = 11.sp, maxLines = 1) }
                 }
             }
 
@@ -1022,6 +1104,14 @@ private fun BleConsoleScreen(
                 )
             } else {
                 visibleDevices.forEach { dev ->
+                    val badge = buildString {
+                        append(dev.address)
+                        append(" · ")
+                        append(dev.rssi)
+                        append(" dBm")
+                        if (dev.isSystemConnected) append(" · ACTIVE")
+                        else if (dev.isBonded) append(" · PAIRED")
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1036,23 +1126,25 @@ private fun BleConsoleScreen(
                                 text = dev.name,
                                 fontSize = spec.bodySp,
                                 fontWeight = if (dev.isHaylouMatch) FontWeight.Bold else FontWeight.Medium,
-                                color = if (dev.isHaylouMatch) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onBackground,
+                                color = if (dev.isHaylouMatch) Color(0xFF2D7BFF) else MaterialTheme.colorScheme.onBackground,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${dev.address} · ${dev.rssi} dBm",
+                                text = badge,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f)
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         Button(
                             onClick = { uploader.connect(dev) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (dev.isHaylouMatch) Color(0xFF34D399) else Color(0xFF38BDF8),
-                                contentColor = Color(0xFF05070B)
+                                containerColor = if (dev.isHaylouMatch) Color(0xFF16C98D) else Color(0xFF2D7BFF),
+                                contentColor = if (dev.isHaylouMatch) Color(0xFF05070B) else Color.White
                             ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) { Text(s.connect, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
@@ -1092,7 +1184,7 @@ private fun BleConsoleScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { uploader.runDryRun(BinaryExporter.PAYLOAD_SIZE) },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF05070B))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D7BFF), contentColor = Color.White)
                 ) { Text(s.dryRun, fontWeight = FontWeight.SemiBold) }
                 OutlinedButton(onClick = { uploader.abort() }) { Text(s.abort) }
                 OutlinedButton(onClick = { uploader.clearLogs() }) { Text(s.clear) }
@@ -1189,7 +1281,7 @@ private fun SettingsScreen(
         ) {
             Text(s.versionInfo, fontSize = spec.sectionSp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
             Text("Haylou RS4 Plus (LS11) · 368×448 AMOLED", fontSize = spec.captionSp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
-            Text("${s.savedFaces}: $savedCount · Exports: $exportCount", fontSize = spec.captionSp, color = Color(0xFF38BDF8))
+            Text("${s.savedFaces}: $savedCount · Exports: $exportCount", fontSize = spec.captionSp, color = Color(0xFF2D7BFF))
         }
     }
 }

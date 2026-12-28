@@ -31,6 +31,8 @@ data class DiscoveredDevice(
     val address: String,
     val rssi: Int,
     val isHaylouMatch: Boolean,
+    val isBonded: Boolean = false,
+    val isSystemConnected: Boolean = false,
     val device: BluetoothDevice
 )
 
@@ -43,8 +45,16 @@ data class PacketFrameLog(
 )
 
 /**
- * Real Bluetooth Low Energy scanner + BluetoothGatt client for Haylou RS4 Plus (LS11).
- * Configure exact verified UUIDs in [DeviceProfileEntity] after viewing discovered services below.
+ * Production-hardened Android Bluetooth Low Energy scanner + BluetoothGatt client for Haylou RS4 Plus (LS11).
+ *
+ * Key stability fixes against instant connect-then-disconnect:
+ * 1. All BluetoothGatt operations run strictly on the Main Looper thread.
+ * 2. Closing a previous GATT handle waits 350ms after disconnect() instead of calling close() immediately.
+ * 3. GATT cache refresh() is triggered safely before discovering services.
+ * 4. MTU negotiation is NOT forced automatically right after connecting (many Haylou/Realtek watches drop the
+ *    link when an unauthenticated client immediately calls requestMtu). Users can tap "Negotiate MTU" safely.
+ * 5. Automatic retry with fallback (TRANSPORT_LE -> autoConnect) on transient status=133 / 8 / 62 errors.
+ * 6. Lists already-bonded and system-connected GATT devices alongside live BLE scan results.
  */
 class BleUploader(private val appContext: Context, var profile: DeviceProfileEntity) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -54,7 +64,13 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
     private val scanner: BluetoothLeScanner? get() = adapter?.bluetoothLeScanner
 
     private var activeGatt: BluetoothGatt? = null
+    private var targetDevice: DiscoveredDevice? = null
+    private var userRequestedDisconnect = false
+    private var retryAttempt = 0
+    private val maxConnectRetries = 2
     private var scanTimeoutRunnable: Runnable? = null
+    private var pendingGattAction: Runnable? = null
+    private var retryRunnable: Runnable? = null
 
     private val _state = MutableStateFlow(TransferState.IDLE)
     val state: StateFlow<TransferState> = _state
@@ -74,6 +90,12 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
     private val _negotiatedMtu = MutableStateFlow<Int?>(null)
     val negotiatedMtu: StateFlow<Int?> = _negotiatedMtu
 
+    private val _lastErrorCode = MutableStateFlow<Int?>(null)
+    val lastErrorCode: StateFlow<Int?> = _lastErrorCode
+
+    private val _lastErrorMessage = MutableStateFlow<String?>(null)
+    val lastErrorMessage: StateFlow<String?> = _lastErrorMessage
+
     private val _logs = MutableStateFlow<List<PacketFrameLog>>(emptyList())
     val logs: StateFlow<List<PacketFrameLog>> = _logs
 
@@ -82,6 +104,134 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
     val notifyUuid: UUID get() = UUID.fromString(profile.notifyCharUuid)
 
     fun isBluetoothEnabled(): Boolean = adapter?.isEnabled == true
+
+    private fun runOnMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post(action)
+    }
+
+    private fun explainGattStatus(status: Int): String = when (status) {
+        0 -> "Normal disconnect (0)"
+        8 -> "Connection timeout (8) — keep the watch close and awake"
+        19 -> "Watch terminated connection (19) — Force Stop Haylou Fun app or wait for watch auth"
+        22 -> "Phone ended connection (22) — Bluetooth stack or bonding conflict"
+        62 -> "Failed to establish BLE link (62) — retry or toggle Bluetooth OFF/ON"
+        133 -> "Android GATT busy/error (133) — retrying automatically; if repeated toggle Bluetooth"
+        257 -> "GATT failure (257) — restart Bluetooth and try again"
+        else -> "GATT status=$status"
+    }
+
+    private fun matchesHaylou(name: String): Boolean {
+        val lower = name.lowercase()
+        val filterPrefix = profile.deviceFilter.lowercase().take(5)
+        return lower.contains("haylou") ||
+            lower.contains("ls11") ||
+            lower.contains("rs4") ||
+            (filterPrefix.isNotBlank() && lower.contains(filterPrefix))
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun upsertDevice(entry: DiscoveredDevice) {
+        val current = _devices.value.toMutableList()
+        val idx = current.indexOfFirst { it.address == entry.address }
+        if (idx >= 0) {
+            val prev = current[idx]
+            current[idx] = entry.copy(
+                name = if (entry.name == "Unknown BLE Device" && prev.name != "Unknown BLE Device") prev.name else entry.name,
+                isBonded = entry.isBonded || prev.isBonded,
+                isSystemConnected = entry.isSystemConnected || prev.isSystemConnected,
+                isHaylouMatch = entry.isHaylouMatch || prev.isHaylouMatch
+            )
+        } else {
+            current.add(entry)
+        }
+        current.sortWith(
+            compareByDescending<DiscoveredDevice> { it.isHaylouMatch }
+                .thenByDescending { it.isSystemConnected }
+                .thenByDescending { it.isBonded }
+                .thenByDescending { it.rssi }
+        )
+        _devices.value = current
+    }
+
+    @SuppressLint("MissingPermission")
+    fun loadKnownDevices() {
+        try {
+            val mgr = bluetoothManager
+            val systemConnected = try {
+                mgr?.getConnectedDevices(BluetoothProfile.GATT).orEmpty()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            systemConnected.forEach { dev ->
+                val name = dev.name ?: "Connected BLE Device"
+                upsertDevice(
+                    DiscoveredDevice(
+                        name = name,
+                        address = dev.address,
+                        rssi = -45,
+                        isHaylouMatch = matchesHaylou(name),
+                        isBonded = dev.bondState == BluetoothDevice.BOND_BONDED,
+                        isSystemConnected = true,
+                        device = dev
+                    )
+                )
+            }
+            val bonded = adapter?.bondedDevices.orEmpty()
+            bonded.forEach { dev ->
+                val name = dev.name ?: "Paired Watch"
+                if (dev.type != BluetoothDevice.DEVICE_TYPE_CLASSIC) {
+                    upsertDevice(
+                        DiscoveredDevice(
+                            name = name,
+                            address = dev.address,
+                            rssi = -55,
+                            isHaylouMatch = matchesHaylou(name),
+                            isBonded = true,
+                            isSystemConnected = systemConnected.any { it.address == dev.address },
+                            device = dev
+                        )
+                    )
+                }
+            }
+            if (systemConnected.isNotEmpty() || bonded.isNotEmpty()) {
+                log("SYS", "KNOWN", 0, "Loaded ${bonded.size} paired & ${systemConnected.size} active GATT devices.")
+            }
+        } catch (e: SecurityException) {
+            log("SYS", "PERM", 0, "Need BLUETOOTH_CONNECT permission to read paired watches.")
+        }
+    }
+
+    private fun refreshDeviceCache(gatt: BluetoothGatt) {
+        try {
+            val refresh = gatt.javaClass.getMethod("refresh")
+            val ok = refresh.invoke(gatt) as? Boolean
+            log("SYS", "CACHE", 0, "GATT cache refresh=$ok")
+        } catch (_: Exception) {
+            // Hidden API may be unavailable on some Android builds; safe to ignore
+        }
+    }
+
+    private fun cancelScheduledWork() {
+        pendingGattAction?.let { mainHandler.removeCallbacks(it) }
+        pendingGattAction = null
+        retryRunnable?.let { mainHandler.removeCallbacks(it) }
+        retryRunnable = null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun closeGattHandle(gatt: BluetoothGatt?) {
+        if (gatt == null) return
+        try {
+            gatt.disconnect()
+        } catch (_: Exception) {
+            // Ignore
+        }
+        try {
+            gatt.close()
+        } catch (_: Exception) {
+            // Ignore
+        }
+    }
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
@@ -94,183 +244,356 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
                 null
             }
             val displayName = if (rawName.isNullOrBlank()) "Unknown BLE Device" else rawName
-            val lower = displayName.lowercase()
-            val isMatch = lower.contains("haylou") ||
-                lower.contains("ls11") ||
-                lower.contains("rs4") ||
-                lower.contains(profile.deviceFilter.lowercase().take(5))
-
-            val entry = DiscoveredDevice(
-                name = displayName,
-                address = address,
-                rssi = result.rssi,
-                isHaylouMatch = isMatch,
-                device = device
-            )
-            val current = _devices.value.toMutableList()
-            val idx = current.indexOfFirst { it.address == address }
-            if (idx >= 0) current[idx] = entry else current.add(entry)
-            current.sortWith(compareByDescending<DiscoveredDevice> { it.isHaylouMatch }.thenByDescending { it.rssi })
-            _devices.value = current
+            val bonded = try {
+                device.bondState == BluetoothDevice.BOND_BONDED
+            } catch (_: SecurityException) {
+                false
+            }
+            runOnMain {
+                upsertDevice(
+                    DiscoveredDevice(
+                        name = displayName,
+                        address = address,
+                        rssi = result.rssi,
+                        isHaylouMatch = matchesHaylou(displayName),
+                        isBonded = bonded,
+                        device = device
+                    )
+                )
+            }
         }
 
         override fun onScanFailed(errorCode: Int) {
-            _isScanning.value = false
-            _state.value = TransferState.ERROR
-            log("SYS", "SCAN_ERR", 0, "BLE scan failed (code=$errorCode)")
+            runOnMain {
+                _isScanning.value = false
+                _state.value = TransferState.ERROR
+                _lastErrorCode.value = errorCode
+                _lastErrorMessage.value = "BLE scan failed (code=$errorCode)"
+                log("SYS", "SCAN_ERR", 0, "BLE scan failed (code=$errorCode)")
+            }
         }
     }
 
     @SuppressLint("MissingPermission")
     fun startScan(durationMs: Long = 12_000L) {
-        val currentAdapter = adapter
-        if (currentAdapter == null) {
-            _state.value = TransferState.ERROR
-            log("SYS", "BLE", 0, "Bluetooth hardware not available on this device.")
-            return
-        }
-        if (!currentAdapter.isEnabled) {
-            _state.value = TransferState.ERROR
-            log("SYS", "BLE", 0, "Bluetooth is OFF — please turn it ON first.")
-            return
-        }
-        val leScanner = scanner ?: run {
-            _state.value = TransferState.ERROR
-            log("SYS", "BLE", 0, "BLE scanner unavailable.")
-            return
-        }
+        runOnMain {
+            val currentAdapter = adapter
+            if (currentAdapter == null) {
+                _state.value = TransferState.ERROR
+                _lastErrorMessage.value = "Bluetooth hardware not available on this device."
+                log("SYS", "BLE", 0, "Bluetooth hardware not available on this device.")
+                return@runOnMain
+            }
+            if (!currentAdapter.isEnabled) {
+                _state.value = TransferState.ERROR
+                _lastErrorMessage.value = "Bluetooth is OFF — turn it ON first."
+                log("SYS", "BLE", 0, "Bluetooth is OFF — please turn it ON first.")
+                return@runOnMain
+            }
+            val leScanner = scanner ?: run {
+                _state.value = TransferState.ERROR
+                _lastErrorMessage.value = "BLE scanner unavailable."
+                log("SYS", "BLE", 0, "BLE scanner unavailable.")
+                return@runOnMain
+            }
 
-        stopScan()
-        _devices.value = emptyList()
-        _isScanning.value = true
-        _state.value = TransferState.SCANNING
-        log("SYS", "SCAN", 0, "Scanning for Haylou RS4 Plus (LS11) and nearby BLE watches…")
+            stopScan()
+            _devices.value = emptyList()
+            _lastErrorCode.value = null
+            _lastErrorMessage.value = null
+            loadKnownDevices()
+            _isScanning.value = true
+            _state.value = TransferState.SCANNING
+            log("SYS", "SCAN", 0, "Scanning for Haylou RS4 Plus (LS11) and nearby BLE watches…")
 
-        val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .build()
-        try {
-            leScanner.startScan(null, settings, scanCallback)
-            val runnable = Runnable { stopScan() }
-            scanTimeoutRunnable = runnable
-            mainHandler.postDelayed(runnable, durationMs)
-        } catch (e: SecurityException) {
-            _isScanning.value = false
-            _state.value = TransferState.ERROR
-            log("SYS", "PERM", 0, "Missing Bluetooth permission: ${e.message}")
+            val settings = ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .build()
+            try {
+                leScanner.startScan(null, settings, scanCallback)
+                val runnable = Runnable { stopScan() }
+                scanTimeoutRunnable = runnable
+                mainHandler.postDelayed(runnable, durationMs)
+            } catch (e: SecurityException) {
+                _isScanning.value = false
+                _state.value = TransferState.ERROR
+                _lastErrorMessage.value = "Missing Bluetooth permission: ${e.message}"
+                log("SYS", "PERM", 0, "Missing Bluetooth permission: ${e.message}")
+            }
         }
     }
 
     @SuppressLint("MissingPermission")
     fun stopScan() {
-        scanTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-        scanTimeoutRunnable = null
-        if (_isScanning.value) {
-            try {
-                scanner?.stopScan(scanCallback)
-            } catch (_: Exception) {
-                // Ignore if adapter was toggled off mid-scan
+        runOnMain {
+            scanTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+            scanTimeoutRunnable = null
+            if (_isScanning.value) {
+                try {
+                    scanner?.stopScan(scanCallback)
+                } catch (_: Exception) {
+                    // Ignore if adapter toggled off
+                }
+                _isScanning.value = false
+                if (_state.value == TransferState.SCANNING) {
+                    _state.value = if (_connectedDeviceLabel.value != null) TransferState.CONNECTED else TransferState.IDLE
+                }
+                log("SYS", "SCAN", 0, "Scan stopped (${_devices.value.size} devices listed).")
             }
-            _isScanning.value = false
-            if (_state.value == TransferState.SCANNING) {
-                _state.value = if (_connectedDeviceLabel.value != null) TransferState.CONNECTED else TransferState.IDLE
-            }
-            log("SYS", "SCAN", 0, "Scan stopped (${_devices.value.size} devices found).")
         }
     }
 
     @SuppressLint("MissingPermission")
     fun connect(target: DiscoveredDevice) {
-        stopScan()
-        disconnect()
-        _discoveredServices.value = emptyList()
-        _negotiatedMtu.value = null
-        _state.value = TransferState.CONNECTING
-        log("SYS", "CONN", 0, "Connecting to ${target.name} (${target.address})…")
+        runOnMain {
+            stopScan()
+            cancelScheduledWork()
+            userRequestedDisconnect = false
+            targetDevice = target
+            retryAttempt = 0
+            _lastErrorCode.value = null
+            _lastErrorMessage.value = null
+            _discoveredServices.value = emptyList()
+            _negotiatedMtu.value = null
+            _connectedDeviceLabel.value = null
+
+            val prev = activeGatt
+            activeGatt = null
+            if (prev != null) {
+                log("SYS", "CONN", 0, "Closing previous GATT handle before connecting…")
+                try {
+                    prev.disconnect()
+                } catch (_: Exception) {}
+                val closeAndConnect = Runnable {
+                    try {
+                        prev.close()
+                    } catch (_: Exception) {}
+                    openGattConnection(target, useAutoConnect = false)
+                }
+                pendingGattAction = closeAndConnect
+                mainHandler.postDelayed(closeAndConnect, 350L)
+            } else {
+                openGattConnection(target, useAutoConnect = false)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openGattConnection(target: DiscoveredDevice, useAutoConnect: Boolean) {
+        _state.value = if (retryAttempt > 0) TransferState.RETRYING else TransferState.CONNECTING
+        val modeLabel = if (useAutoConnect) "autoConnect=true" else "direct LE"
+        log("SYS", "CONN", retryAttempt, "Connecting to ${target.name} (${target.address}) [$modeLabel, try ${retryAttempt + 1}/${maxConnectRetries + 1}]")
+
         try {
-            activeGatt = target.device.connectGatt(
-                appContext,
-                false,
-                gattCallback,
-                BluetoothDevice.TRANSPORT_LE
-            )
-            _connectedDeviceLabel.value = "${target.name} (${target.address})"
+            val gatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                target.device.connectGatt(
+                    appContext,
+                    useAutoConnect,
+                    gattCallback,
+                    BluetoothDevice.TRANSPORT_LE
+                )
+            } else {
+                target.device.connectGatt(appContext, useAutoConnect, gattCallback)
+            }
+            if (gatt == null) {
+                _state.value = TransferState.ERROR
+                _lastErrorMessage.value = "connectGatt returned null — toggle Bluetooth OFF/ON."
+                log("SYS", "ERR", 0, "connectGatt returned null.")
+                return
+            }
+            activeGatt = gatt
         } catch (e: SecurityException) {
             _state.value = TransferState.ERROR
-            _connectedDeviceLabel.value = null
+            _lastErrorMessage.value = "Bluetooth connect permission denied."
             log("SYS", "PERM", 0, "Bluetooth connect permission denied.")
         }
     }
 
     @SuppressLint("MissingPermission")
     fun disconnect() {
-        try {
-            activeGatt?.disconnect()
-            activeGatt?.close()
-        } catch (_: Exception) {
-            // Safe cleanup
+        runOnMain {
+            userRequestedDisconnect = true
+            retryAttempt = 0
+            cancelScheduledWork()
+            val prev = activeGatt
+            activeGatt = null
+            _connectedDeviceLabel.value = null
+            _negotiatedMtu.value = null
+            _discoveredServices.value = emptyList()
+            _state.value = if (_isScanning.value) TransferState.SCANNING else TransferState.IDLE
+            if (prev != null) {
+                try {
+                    prev.disconnect()
+                } catch (_: Exception) {}
+                // Closing shortly after disconnect avoids blocking future reconnects with status=133
+                val closeTask = Runnable {
+                    try {
+                        prev.close()
+                    } catch (_: Exception) {}
+                }
+                pendingGattAction = closeTask
+                mainHandler.postDelayed(closeTask, 200L)
+            }
+            log("SYS", "DISC", 0, "Disconnected by user.")
         }
-        activeGatt = null
-        _connectedDeviceLabel.value = null
-        _negotiatedMtu.value = null
-        _discoveredServices.value = emptyList()
-        if (_state.value != TransferState.SCANNING) {
-            _state.value = TransferState.IDLE
+    }
+
+    @SuppressLint("MissingPermission")
+    fun discoverServicesNow() {
+        runOnMain {
+            val gatt = activeGatt ?: run {
+                log("SYS", "GATT", 0, "No active watch connection.")
+                return@runOnMain
+            }
+            refreshDeviceCache(gatt)
+            val task = Runnable {
+                if (activeGatt === gatt) {
+                    try {
+                        gatt.discoverServices()
+                        log("SYS", "GATT", 0, "Refreshing GATT services…")
+                    } catch (e: SecurityException) {
+                        log("SYS", "PERM", 0, "Cannot discover services: ${e.message}")
+                    }
+                }
+            }
+            pendingGattAction?.let { mainHandler.removeCallbacks(it) }
+            pendingGattAction = task
+            mainHandler.postDelayed(task, 250L)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun requestMtuSafe(mtu: Int = profile.mtuSize) {
+        runOnMain {
+            val gatt = activeGatt ?: run {
+                log("SYS", "MTU", 0, "Connect to a watch first before negotiating MTU.")
+                return@runOnMain
+            }
+            val safeMtu = mtu.coerceIn(23, 517)
+            log("SYS", "MTU", 0, "Requesting optional MTU=$safeMtu…")
+            try {
+                gatt.requestMtu(safeMtu)
+            } catch (e: Exception) {
+                log("SYS", "MTU", 0, "MTU request skipped: ${e.message}")
+            }
         }
     }
 
     @SuppressLint("MissingPermission")
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                activeGatt = gatt
-                _state.value = TransferState.CONNECTED
-                log("SYS", "CONN", 0, "Connected! Requesting MTU ${profile.mtuSize}…")
-                try {
-                    gatt.requestMtu(profile.mtuSize)
-                } catch (_: SecurityException) {
-                    gatt.discoverServices()
+            runOnMain {
+                if (activeGatt != null && activeGatt !== gatt) {
+                    try {
+                        gatt.close()
+                    } catch (_: Exception) {}
+                    return@runOnMain
                 }
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                _connectedDeviceLabel.value = null
-                _negotiatedMtu.value = null
-                _discoveredServices.value = emptyList()
-                _state.value = TransferState.IDLE
-                log("SYS", "DISC", 0, "Disconnected (status=$status)")
-                try {
-                    gatt.close()
-                } catch (_: Exception) {
-                    // Ignore
-                }
-                activeGatt = null
-            }
-        }
 
-        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-            _negotiatedMtu.value = mtu
-            _state.value = TransferState.MTU_NEGOTIATED
-            log("SYS", "MTU", 0, "Negotiated MTU=$mtu (status=$status). Discovering GATT services…")
-            try {
-                gatt.discoverServices()
-            } catch (_: SecurityException) {
-                log("SYS", "PERM", 0, "Cannot discover services without permission.")
+                if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                    activeGatt = gatt
+                    retryAttempt = 0
+                    _lastErrorCode.value = null
+                    _lastErrorMessage.value = null
+                    val label = try {
+                        val devName = gatt.device.name ?: targetDevice?.name ?: "Haylou Watch"
+                        "$devName (${gatt.device.address})"
+                    } catch (_: SecurityException) {
+                        gatt.device.address ?: "BLE Watch"
+                    }
+                    _connectedDeviceLabel.value = label
+                    _state.value = TransferState.CONNECTED
+                    log("SYS", "CONN", 0, "Connected to $label — keeping link steady (discovering services in 600ms).")
+
+                    val discoverTask = Runnable {
+                        if (activeGatt === gatt) {
+                            refreshDeviceCache(gatt)
+                            try {
+                                gatt.discoverServices()
+                            } catch (_: SecurityException) {
+                                log("SYS", "PERM", 0, "Cannot discover services without permission.")
+                            }
+                        }
+                    }
+                    pendingGattAction?.let { mainHandler.removeCallbacks(it) }
+                    pendingGattAction = discoverTask
+                    mainHandler.postDelayed(discoverTask, 600L)
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    pendingGattAction?.let { mainHandler.removeCallbacks(it) }
+                    pendingGattAction = null
+                    val wasSameHandle = activeGatt === gatt
+                    if (wasSameHandle) activeGatt = null
+                    closeGattHandle(gatt)
+
+                    _connectedDeviceLabel.value = null
+                    _negotiatedMtu.value = null
+                    _discoveredServices.value = emptyList()
+
+                    val explanation = explainGattStatus(status)
+                    log("SYS", "DISC", retryAttempt, explanation)
+
+                    val savedTarget = targetDevice
+                    val isRetryable = status == 133 || status == 8 || status == 62 || status == 257
+                    if (!userRequestedDisconnect && savedTarget != null && isRetryable && retryAttempt < maxConnectRetries) {
+                        retryAttempt += 1
+                        val delayMs = 800L * retryAttempt
+                        val useAuto = retryAttempt >= 2
+                        _state.value = TransferState.RETRYING
+                        _lastErrorCode.value = status
+                        _lastErrorMessage.value = "Retry $retryAttempt/$maxConnectRetries after: $explanation"
+                        val task = Runnable {
+                            if (!userRequestedDisconnect) {
+                                openGattConnection(savedTarget, useAutoConnect = useAuto)
+                            }
+                        }
+                        retryRunnable = task
+                        mainHandler.postDelayed(task, delayMs)
+                    } else {
+                        _state.value = if (userRequestedDisconnect || status == 0) TransferState.IDLE else TransferState.ERROR
+                        if (!userRequestedDisconnect && status != 0) {
+                            _lastErrorCode.value = status
+                            _lastErrorMessage.value = explanation
+                        }
+                    }
+                }
             }
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                log("SYS", "GATT", 0, "Service discovery failed (status=$status)")
-                return
-            }
-            val found = mutableListOf<String>()
-            gatt.services.forEach { svc ->
-                found.add("SVC ${svc.uuid}")
-                svc.characteristics.forEach { ch ->
-                    found.add("  CHAR ${ch.uuid}")
+            runOnMain {
+                if (activeGatt !== gatt) return@runOnMain
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    log("SYS", "GATT", 0, "Service discovery failed (status=$status)")
+                    return@runOnMain
                 }
+                val found = mutableListOf<String>()
+                gatt.services.forEach { svc ->
+                    found.add("SVC ${svc.uuid}")
+                    svc.characteristics.forEach { ch ->
+                        val props = mutableListOf<String>()
+                        if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_READ) != 0) props.add("R")
+                        if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) props.add("W")
+                        if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) props.add("WNR")
+                        if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) props.add("N")
+                        if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) props.add("I")
+                        val flag = if (props.isEmpty()) "" else " [${props.joinToString(",")}]"
+                        found.add("  CHAR ${ch.uuid}$flag")
+                    }
+                }
+                _discoveredServices.value = found
+                log("SYS", "GATT", 0, "Discovered ${gatt.services.size} GATT services. Connection kept open (MTU left default to prevent watch drop).")
             }
-            _discoveredServices.value = found
-            log("SYS", "GATT", 0, "Discovered ${gatt.services.size} GATT services.")
+        }
+
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            runOnMain {
+                if (activeGatt !== gatt) return@runOnMain
+                _negotiatedMtu.value = mtu
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    _state.value = TransferState.MTU_NEGOTIATED
+                }
+                log("SYS", "MTU", 0, "MTU=$mtu (status=$status)")
+            }
         }
 
         override fun onCharacteristicChanged(
@@ -278,7 +601,7 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            log("RX", "ACK", 0, value.toHexPreview())
+            runOnMain { log("RX", "ACK", 0, value.toHexPreview()) }
         }
 
         @Deprecated("Deprecated in Java")
@@ -289,7 +612,7 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 @Suppress("DEPRECATION")
                 val v = characteristic.value ?: ByteArray(0)
-                log("RX", "ACK", 0, v.toHexPreview())
+                runOnMain { log("RX", "ACK", 0, v.toHexPreview()) }
             }
         }
     }
@@ -312,6 +635,7 @@ class BleUploader(private val appContext: Context, var profile: DeviceProfileEnt
 
     fun abort() {
         stopScan()
+        cancelScheduledWork()
         _state.value = TransferState.ABORTED
         log("TX", "ABORT", 0, "A5 ${profile.cmdAbortHex}")
     }

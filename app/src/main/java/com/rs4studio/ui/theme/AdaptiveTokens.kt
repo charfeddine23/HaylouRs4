@@ -102,21 +102,23 @@ fun FixedLtrChrome(content: @Composable () -> Unit) {
 }
 
 private val AmoledDarkScheme = darkColorScheme(
-    primary = Color(0xFF38BDF8),
-    background = Color(0xFF05070B),
-    surface = Color(0xFF0D1118),
-    onBackground = Color(0xFFEEF2F6),
-    onSurface = Color(0xFFEEF2F6),
-    outline = Color(0x24FFFFFF)
+    primary = Color(0xFF3B8BFF),
+    secondary = Color(0xFF1DD898),
+    background = Color(0xFF07090F),
+    surface = Color(0xFF101520),
+    onBackground = Color(0xFFF1F5F9),
+    onSurface = Color(0xFFF1F5F9),
+    outline = Color(0x22FFFFFF)
 )
 
 private val StudioLightScheme = lightColorScheme(
-    primary = Color(0xFF0284C7),
-    background = Color(0xFFF2F5FA),
+    primary = Color(0xFF2D7BFF),
+    secondary = Color(0xFF16C98D),
+    background = Color(0xFFF4F6FA),
     surface = Color(0xFFFFFFFF),
-    onBackground = Color(0xFF0D131C),
-    onSurface = Color(0xFF0D131C),
-    outline = Color(0x1F0F172A)
+    onBackground = Color(0xFF111827),
+    onSurface = Color(0xFF111827),
+    outline = Color(0x160F172A)
 )
 
 @Composable
@@ -135,10 +137,10 @@ fun AuroraBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val c1 = if (darkMode) Color(0x240EA5E9) else Color(0x2E38BDF8)
-    val c2 = if (darkMode) Color(0x1F6366F1) else Color(0x246366F1)
-    val c3 = if (darkMode) Color(0x1A14B8A6) else Color(0x212DD4BF)
-    val base = if (darkMode) Color(0xFF05070B) else Color(0xFFF2F5FA)
+    val c1 = if (darkMode) Color(0x262D7BFF) else Color(0x1F2D7BFF)
+    val c2 = if (darkMode) Color(0x1B16C98D) else Color(0x1816C98D)
+    val c3 = if (darkMode) Color(0x15FF6B4A) else Color(0x12FF6B4A)
+    val base = if (darkMode) Color(0xFF07090F) else Color(0xFFF4F6FA)
 
     Box(
         modifier = modifier

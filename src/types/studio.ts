@@ -1,6 +1,6 @@
 export type AppLanguage = 'en' | 'fr' | 'ar';
 
-export type NavTab = 'gallery' | 'editor' | 'patcher' | 'ble' | 'settings';
+export type NavTab = 'home' | 'gallery' | 'editor' | 'patcher' | 'ble' | 'settings';
 
 export type FaceCategory =
   | 'liquid_glass'

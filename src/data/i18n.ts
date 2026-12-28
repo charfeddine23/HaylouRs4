@@ -2,11 +2,23 @@ import type { AppLanguage, FaceCategory } from '../types/studio';
 
 export interface TranslationStrings {
   brand: string;
+  navHome: string;
   navGallery: string;
   navEditor: string;
   navPatcher: string;
   navBle: string;
   navSettings: string;
+  homeGreeting: string;
+  dailyActivity: string;
+  caloriesLabel: string;
+  distanceLabel: string;
+  sleepLabel: string;
+  spo2Label: string;
+  featuredDials: string;
+  viewAllDials: string;
+  deviceCardTitle: string;
+  connectedPreview: string;
+  quickActions: string;
   allCategories: string;
   searchFaces: string;
   facesCount: string;
@@ -77,11 +89,23 @@ export interface TranslationStrings {
 
 const EN: TranslationStrings = {
   brand: 'RS4 Studio',
-  navGallery: 'Gallery',
+  navHome: 'Home',
+  navGallery: 'Dials',
   navEditor: 'Editor',
   navPatcher: 'Patcher',
-  navBle: 'BLE',
+  navBle: 'Device',
   navSettings: 'Settings',
+  homeGreeting: 'Haylou RS4 Plus',
+  dailyActivity: 'Daily Activity (Preview)',
+  caloriesLabel: 'Calories',
+  distanceLabel: 'Distance',
+  sleepLabel: 'Sleep',
+  spo2Label: 'SpO2',
+  featuredDials: 'Recommended Dials',
+  viewAllDials: 'View All 50',
+  deviceCardTitle: 'Haylou RS4 Plus (LS11)',
+  connectedPreview: 'Ready · BLE Scaffold',
+  quickActions: 'Quick Studio Actions',
   allCategories: 'All 50',
   searchFaces: 'Search 50 faces...',
   facesCount: 'faces',
@@ -158,11 +182,23 @@ const EN: TranslationStrings = {
 
 const FR: TranslationStrings = {
   brand: 'RS4 Studio',
-  navGallery: 'Galerie',
-  navEditor: 'Éditeur',
-  navPatcher: 'Binaire',
-  navBle: 'BLE',
+  navHome: 'Home',
+  navGallery: 'Dials',
+  navEditor: 'Editor',
+  navPatcher: 'Patcher',
+  navBle: 'Device',
   navSettings: 'Réglages',
+  homeGreeting: 'Haylou RS4 Plus',
+  dailyActivity: 'Activité du jour (Aperçu)',
+  caloriesLabel: 'Calories',
+  distanceLabel: 'Distance',
+  sleepLabel: 'Sommeil',
+  spo2Label: 'SpO2',
+  featuredDials: 'Cadrans recommandés',
+  viewAllDials: 'Voir les 50',
+  deviceCardTitle: 'Haylou RS4 Plus (LS11)',
+  connectedPreview: 'Prêt · BLE Scaffold',
+  quickActions: 'Accès rapides',
   allCategories: 'Tous (50)',
   searchFaces: 'Rechercher un cadran...',
   facesCount: 'cadrans',
@@ -239,11 +275,23 @@ const FR: TranslationStrings = {
 
 const AR: TranslationStrings = {
   brand: 'RS4 Studio',
-  navGallery: 'Gallery',
+  navHome: 'Home',
+  navGallery: 'Dials',
   navEditor: 'Editor',
   navPatcher: 'Patcher',
-  navBle: 'BLE',
+  navBle: 'Device',
   navSettings: 'Settings',
+  homeGreeting: 'Haylou RS4 Plus',
+  dailyActivity: 'النشاط اليومي (معاينة)',
+  caloriesLabel: 'السعرات',
+  distanceLabel: 'المسافة',
+  sleepLabel: 'النوم',
+  spo2Label: 'الأكسجين',
+  featuredDials: 'واجهات مقترحة',
+  viewAllDials: 'عرض الكل (50)',
+  deviceCardTitle: 'Haylou RS4 Plus (LS11)',
+  connectedPreview: 'جاهز · بحث BLE',
+  quickActions: 'أدوات سريعة',
   allCategories: 'الكل (50)',
   searchFaces: 'ابحث في 50 واجهة...',
   facesCount: 'واجهة',
