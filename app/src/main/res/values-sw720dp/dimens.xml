@@ -1,0 +1,11 @@
+<resources>
+    <dimen name="page_padding">32dp</dimen>
+    <dimen name="card_padding">24dp</dimen>
+    <dimen name="grid_gap">20dp</dimen>
+    <dimen name="card_radius">24dp</dimen>
+    <dimen name="text_title">32sp</dimen>
+    <dimen name="text_section">21sp</dimen>
+    <dimen name="text_body">16sp</dimen>
+    <dimen name="text_caption">13sp</dimen>
+    <dimen name="watch_preview_width">332dp</dimen>
+</resources>

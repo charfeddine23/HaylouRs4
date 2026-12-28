@@ -48,9 +48,10 @@ jobs:
           distribution: "temurin"
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Set up Gradle with caching
+      - name: Set up Gradle 8.7 with caching
         uses: gradle/actions/setup-gradle@v4
         with:
+          gradle-version: "8.7"
           cache-read-only: false
 
       - name: Auto-increment version (versionCode + versionName)
@@ -150,16 +151,6 @@ jobs:
           echo "build_type=debug" >> "$GITHUB_OUTPUT"
           echo "::warning::Signing secrets not configured — ignoring secrets and building an installable Debug APK instead."
 
-      - name: Verify Gradle wrapper and grant execute permission
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ ! -f ./gradlew ]; then
-            echo "::error::./gradlew not found in repository root. Copy your Android Gradle project files (gradlew, settings.gradle.kts, app/) into the repository before running this release workflow."
-            exit 1
-          fi
-          chmod +x ./gradlew
-
       - name: Build APK (Signed Release if secrets exist, otherwise Debug)
         shell: bash
         env:
@@ -172,8 +163,14 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           set -euo pipefail
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
           if [ "$HAS_SIGNING" = "true" ]; then
-            ./gradlew assembleRelease \
+            $GRADLE_CMD assembleRelease \
               -PVERSION_CODE="$VERSION_CODE" \
               -PVERSION_NAME="$VERSION_NAME" \
               -PKEYSTORE_FILE="$ANDROID_SIGNING_STORE_FILE" \
@@ -182,7 +179,7 @@ jobs:
               -PKEY_PASSWORD="$ANDROID_SIGNING_KEY_PASSWORD" \
               --no-daemon
           else
-            ./gradlew assembleDebug \
+            $GRADLE_CMD assembleDebug \
               -PVERSION_CODE="$VERSION_CODE" \
               -PVERSION_NAME="$VERSION_NAME" \
               --no-daemon
